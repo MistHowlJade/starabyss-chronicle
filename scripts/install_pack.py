@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Install a Starabyss .mrpack into a fresh instance + vanilla/NeoForge client.
+
+Generalized from tools/setup_client.py + tools/launch_client.py (1.20.1 Forge)
+to MC 1.21.1 / NeoForge. Portable: all paths relative to --work.
+Outputs <work>/launch.json consumed by drive_client.py.
+"""
+import argparse, hashlib, json, os, shutil, subprocess, sys, urllib.request, zipfile
+from concurrent.futures import ThreadPoolExecutor
+
+UA = {"User-Agent": "starabyss-actions-test/1.0"}
+
+def get(url):
+    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300).read()
+
+def download(item):
+    url, path, sha1 = item
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        if not sha1 or hashlib.sha1(open(path, "rb").read()).hexdigest() == sha1:
+            return path
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = get(url)
+    if sha1 and hashlib.sha1(data).hexdigest() != sha1:
+        raise SystemExit(f"sha1 mismatch: {url}")
+    open(path, "wb").write(data)
+    return path
+
+def rules_allow(lib):
+    allow = True
+    for r in lib.get("rules", []):
+        osname = r.get("os", {}).get("name")
+        if r["action"] == "allow":
+            allow = osname in (None, "linux")
+        elif osname == "linux":
+            allow = False
+    return allow
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mrpack", required=True, help="local path or http(s) URL")
+    ap.add_argument("--work", default="mc-test")
+    a = ap.parse_args()
+    work = os.path.abspath(a.work)
+    mc, game = os.path.join(work, "mc"), os.path.join(work, "instance")
+    for d in (mc, game):
+        os.makedirs(d, exist_ok=True)
+
+    pack = a.mrpack
+    if pack.startswith("http"):
+        pack = os.path.join(work, "pack.mrpack")
+        open(pack, "wb").write(get(a.mrpack))
+    z = zipfile.ZipFile(pack)
+    idx = json.loads(z.read("modrinth.index.json"))
+    mc_ver, nf_ver = idx["dependencies"]["minecraft"], idx["dependencies"]["neoforge"]
+    print(f"pack {idx['name']} {idx['versionId']} MC {mc_ver} NeoForge {nf_ver} files {len(idx['files'])}", flush=True)
+
+    items = [(f["downloads"][0], os.path.join(game, f["path"]), f.get("hashes", {}).get("sha1"))
+             for f in idx["files"] if f.get("env", {}).get("client", "required") != "unsupported"]
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        list(ex.map(download, items))
+    for n in z.namelist():
+        if n.startswith("overrides/") and not n.endswith("/"):
+            dst = os.path.join(game, n[len("overrides/"):])
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            open(dst, "wb").write(z.read(n))
+    print("mods:", len(os.listdir(os.path.join(game, "mods"))), flush=True)
+
+    # vanilla version json + libraries + assets (setup_client.py, version-parameterized)
+    manifest = json.loads(get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))
+    vurl = [v for v in manifest["versions"] if v["id"] == mc_ver][0]["url"]
+    vjson = json.loads(get(vurl))
+    os.makedirs(os.path.join(mc, "versions", mc_ver), exist_ok=True)
+    json.dump(vjson, open(os.path.join(mc, "versions", mc_ver, mc_ver + ".json"), "w"))
+    items, classpath = [], []
+    for lib in vjson["libraries"]:
+        if not rules_allow(lib):
+            continue
+        art = lib.get("downloads", {}).get("artifact")
+        if art:
+            p = os.path.join(mc, "libraries", art["path"])
+            items.append((art["url"], p, art.get("sha1")))
+            classpath.append(p)
+    ai = vjson["assetIndex"]
+    ai_path = os.path.join(mc, "assets/indexes", ai["id"] + ".json")
+    items.append((ai["url"], ai_path, ai.get("sha1")))
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        list(ex.map(download, items))
+    objects = json.load(open(ai_path))["objects"]
+    aitems = [(f"https://resources.download.minecraft.net/{o['hash'][:2]}/{o['hash']}",
+               os.path.join(mc, "assets/objects", o["hash"][:2], o["hash"]), o["hash"])
+              for o in objects.values()]
+    with ThreadPoolExecutor(max_workers=24) as ex:
+        list(ex.map(download, aitems))
+    print("assets:", len(aitems), flush=True)
+    natives = os.path.join(mc, "natives-flat"); os.makedirs(natives, exist_ok=True)
+    for p in classpath:
+        if "natives-linux" in p and zipfile.is_zipfile(p):
+            with zipfile.ZipFile(p) as zz:
+                for n in zz.namelist():
+                    if n.endswith(".so"):
+                        open(os.path.join(natives, os.path.basename(n)), "wb").write(zz.read(n))
+
+    # NeoForge installer (official maven) into the same .minecraft layout
+    json.dump({"profiles": {}}, open(os.path.join(mc, "launcher_profiles.json"), "w"))
+    inst = os.path.join(work, "neoforge-installer.jar")
+    open(inst, "wb").write(get(
+        f"https://maven.neoforged.net/releases/net/neoforged/neoforge/{nf_ver}/neoforge-{nf_ver}-installer.jar"))
+    subprocess.run([shutil.which("java"), "-jar", inst, "--installClient", mc],
+                   check=True, cwd=work)
+    nf_id = f"neoforge-{nf_ver}"
+    nf = json.load(open(os.path.join(mc, "versions", nf_id, nf_id + ".json")))
+    for lib in nf.get("libraries", []):
+        art = lib.get("downloads", {}).get("artifact")
+        if art:
+            p = os.path.join(mc, "libraries", art["path"])
+            if not os.path.exists(p) and art.get("url"):
+                download((art["url"], p, art.get("sha1")))
+            classpath.append(p)
+    json.dump({"mc": mc, "game": game, "version": nf_id, "mc_version": mc_ver,
+               "asset_index": ai["id"], "classpath": classpath, "natives": natives,
+               "main_class": nf["mainClass"], "jvm_args": nf.get("arguments", {}).get("jvm", []),
+               "game_args": nf.get("arguments", {}).get("game", [])},
+              open(os.path.join(work, "launch.json"), "w"), indent=1)
+    print("launch.json written", flush=True)
+
+if __name__ == "__main__":
+    main()
