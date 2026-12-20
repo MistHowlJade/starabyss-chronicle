@@ -25,6 +25,20 @@ def download(item):
     open(path, "wb").write(data)
     return path
 
+def lib_key(lib, art_path):
+    """Maven coordinate without version: group:artifact[:classifier].
+
+    Vanilla and NeoForge version JSONs both list e.g. com.google.code.gson:gson
+    (possibly different versions). Putting both jars on -cp makes FML's module
+    layer fail with "Duplicate key" for the gson module, so merge by this key
+    and let the later (NeoForge) entry win, like a real launcher's inheritsFrom.
+    """
+    name = lib.get("name", "")
+    parts = name.split(":")
+    if len(parts) >= 2:
+        return ":".join([parts[0], parts[1]] + parts[3:])  # drop version, keep classifier
+    return art_path.rsplit("/", 2)[0]  # fallback: library dir minus version/file
+
 def rules_allow(lib):
     allow = True
     for r in lib.get("rules", []):
@@ -71,7 +85,7 @@ def main():
     vjson = json.loads(get(vurl))
     os.makedirs(os.path.join(mc, "versions", mc_ver), exist_ok=True)
     json.dump(vjson, open(os.path.join(mc, "versions", mc_ver, mc_ver + ".json"), "w"))
-    items, classpath = [], []
+    items, cp_map = [], {}
     for lib in vjson["libraries"]:
         if not rules_allow(lib):
             continue
@@ -79,7 +93,7 @@ def main():
         if art:
             p = os.path.join(mc, "libraries", art["path"])
             items.append((art["url"], p, art.get("sha1")))
-            classpath.append(p)
+            cp_map[lib_key(lib, art["path"])] = p
     ai = vjson["assetIndex"]
     ai_path = os.path.join(mc, "assets/indexes", ai["id"] + ".json")
     items.append((ai["url"], ai_path, ai.get("sha1")))
@@ -93,7 +107,7 @@ def main():
         list(ex.map(download, aitems))
     print("assets:", len(aitems), flush=True)
     natives = os.path.join(mc, "natives-flat"); os.makedirs(natives, exist_ok=True)
-    for p in classpath:
+    for p in cp_map.values():
         if "natives-linux" in p and zipfile.is_zipfile(p):
             with zipfile.ZipFile(p) as zz:
                 for n in zz.namelist():
@@ -115,7 +129,9 @@ def main():
             p = os.path.join(mc, "libraries", art["path"])
             if not os.path.exists(p) and art.get("url"):
                 download((art["url"], p, art.get("sha1")))
-            classpath.append(p)
+            cp_map[lib_key(lib, art["path"])] = p  # NeoForge wins over vanilla duplicate
+    classpath = list(cp_map.values())
+    print(f"classpath: {len(classpath)} jars (deduped by maven coordinate)", flush=True)
     json.dump({"mc": mc, "game": game, "version": nf_id, "mc_version": mc_ver,
                "asset_index": ai["id"], "classpath": classpath, "natives": natives,
                "main_class": nf["mainClass"], "jvm_args": nf.get("arguments", {}).get("jvm", []),

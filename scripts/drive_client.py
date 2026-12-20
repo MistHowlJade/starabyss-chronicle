@@ -67,8 +67,25 @@ class Driver:
             time.sleep(5)
         print(f"{label}: timeout {timeout}s", flush=True); return False
 
+def dedupe_classpath(paths):
+    """Safety net for launch.json built by older install_pack.py: keep one jar
+    per library (group dirs + artifact + classifier, ignoring version), last
+    wins. Duplicate gson jars otherwise crash FML with "Duplicate key"."""
+    seen = {}
+    for p in paths:
+        parts = p.replace("\\", "/").split("/")
+        key = tuple(parts[:-2])  # drop <version>/<file>.jar
+        if len(parts) >= 3:
+            stem = parts[-1][:-4] if parts[-1].endswith(".jar") else parts[-1]
+            prefix = f"{parts[-3]}-{parts[-2]}"
+            classifier = stem[len(prefix):] if stem.startswith(prefix) else stem
+            key = key + (classifier,)
+        seen[key] = p
+    return list(seen.values())
+
 def launch(work, run):
     cfg = json.load(open(os.path.join(work, "launch.json")))
+    cfg["classpath"] = dedupe_classpath(cfg["classpath"])
     subst = {"${library_directory}": cfg["mc"] + "/libraries",
              "${classpath_separator}": ":", "${version_name}": cfg["version"],
              "${natives_directory}": cfg["natives"]}
