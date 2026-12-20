@@ -1,12 +1,29 @@
 #!/usr/bin/env python3
 """Launch the client under Xvfb, create a world, press U, screenshot chapters.
 
-Coordinates calibrated from v4.0.9 Codespace shots (1280x720, guiScale 3);
-OCR (tesseract chi_sim) finds button/chapter text first, coords are fallback.
-Every stage screenshots immediately so a timeout keeps evidence (skill rule).
+Main-menu readiness is judged from the client LOG, never OCR: Actions run
+reached the menu at "Game took 175s" but "Sound engine started" never
+appeared (no audio device under Xvfb), so the old single-marker wait burned
+the full 900s. Any of MENU_MARKERS counts. Menu/world-creation clicks use
+fixed coordinates calibrated from v4.0.9 Codespace shots (1280x720,
+guiScale 3), screenshotting before each click; OCR (tesseract chi_sim) is
+kept only for locating chapter names in the quest book, where positions
+scroll. Every stage screenshots immediately so a timeout keeps evidence.
 Exit 0 only if world entered + quest book opened; else 1 with summary.json.
 """
-import argparse, json, os, subprocess, sys, time, uuid
+import argparse, json, os, re, subprocess, sys, time, uuid
+
+# Observed menu at ~175s on Actions; 360s = ~2x headroom, not 900s.
+MENU_TIMEOUT = 360
+# World gen + JEI on software rendering; observed ~150s click->login.
+WORLD_TIMEOUT = 480
+MENU_MARKERS = [r"Game took [\d.]+\s*s", r"Sound engine started"]
+WORLD_MARKERS = [r"logged in with entity id", r"joined the game"]
+# 1280x720, guiScale 3, window at 0,0 under Xvfb (v4.0.9 shots, window
+# interior offset removed): singleplayer centre (640,320) -- the old OCR
+# fallback y=285 sat just above the button; create buttons centre (400,685).
+COORD_SINGLEPLAYER = (640, 320)
+COORD_CREATE_WORLD = (400, 685)
 
 def sh(*cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -33,7 +50,11 @@ class Driver:
         time.sleep(1)
     def ocr_find(self, png, phrases):
         """Return (x,y) center of first phrase found via tesseract TSV, else None."""
-        r = sh("tesseract", png, "stdout", "-l", "chi_sim+eng", "tsv")
+        try:
+            r = sh("tesseract", png, "stdout", "-l", "chi_sim+eng", "tsv",
+                   timeout=30)
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return None
         words = []
         for line in r.stdout.splitlines()[1:]:
             f = line.split("\t")
@@ -49,23 +70,46 @@ class Driver:
                     if w and w[0] == phrase[0]:
                         return x + wd // 2, y + ht // 2
         return None
-    def click_text(self, phrases, fallback, name, wait=3):
-        png = self.shot(name)
-        pos = self.ocr_find(png, phrases) or fallback
-        print("click", phrases, pos, flush=True)
+    def click_coord(self, name, pos, wait=3):
+        """Screenshot the stage, then click fixed calibrated coordinates."""
+        self.shot(name)
+        print("click", name, pos, flush=True)
         self.click(*pos, wait=wait)
-    def log_has(self, s):
-        try: return s in open(self.log_path, errors="ignore").read()
-        except FileNotFoundError: return False
-    def wait_log(self, s, timeout, label):
-        t0 = time.time()
+    def wait_log_any(self, patterns, timeout, label):
+        """Wait until any regex pattern appears in the client log.
+
+        Reads only appended bytes (with a small overlap for split lines),
+        polls every 2s, prints progress each minute. Returns
+        (ok, matched_pattern_or_None, elapsed_seconds).
+        """
+        pats = [re.compile(p) for p in patterns]
+        t0, offset, tail, last_progress = time.time(), 0, "", 0
         while time.time() - t0 < timeout:
-            if self.log_has(s):
-                print(f"{label}: {time.time()-t0:.0f}s", flush=True); return True
+            try:
+                with open(self.log_path, errors="ignore") as f:
+                    f.seek(offset); chunk = f.read(); offset = f.tell()
+            except FileNotFoundError:
+                chunk = ""
+            if chunk:
+                text = tail + chunk
+                for pat in pats:
+                    if pat.search(text):
+                        elapsed = time.time() - t0
+                        print(f"{label}: {pat.pattern!r} at {elapsed:.0f}s",
+                              flush=True)
+                        return True, pat.pattern, elapsed
+                tail = text[-4096:]
             if self.proc.poll() is not None:
-                print(f"{label}: client exited {self.proc.returncode}", flush=True); return False
-            time.sleep(5)
-        print(f"{label}: timeout {timeout}s", flush=True); return False
+                print(f"{label}: client exited {self.proc.returncode}",
+                      flush=True)
+                return False, None, time.time() - t0
+            if time.time() - t0 - last_progress >= 60:
+                last_progress = time.time() - t0
+                print(f"{label}: waiting {last_progress:.0f}/{timeout}s",
+                      flush=True)
+            time.sleep(2)
+        print(f"{label}: timeout {timeout}s", flush=True)
+        return False, None, time.time() - t0
 
 def dedupe_classpath(paths):
     """Safety net for launch.json built by older install_pack.py: keep one jar
@@ -113,22 +157,29 @@ def main():
     ap.add_argument("--work", default="mc-test")
     ap.add_argument("--shots", default="shots")
     ap.add_argument("--cold-starts", type=int, default=3)
+    ap.add_argument("--menu-timeout", type=int, default=MENU_TIMEOUT)
+    ap.add_argument("--world-timeout", type=int, default=WORLD_TIMEOUT)
     a = ap.parse_args()
     work, shots = os.path.abspath(a.work), os.path.abspath(a.shots)
     d = Driver(work, shots)
     summary = {"cold_starts": [], "world_entered": False, "quest_book": False}
     for run in range(1, a.cold_starts + 1):
         d.proc, d.log_path = launch(work, run)
-        ok_menu = d.wait_log("Sound engine started", 900, f"run{run} menu")
-        time.sleep(10); d.shot(f"run{run}-01-title")
-        entry = {"run": run, "menu": ok_menu}
+        ok_menu, marker, menu_s = d.wait_log_any(
+            MENU_MARKERS, a.menu_timeout, f"run{run} menu")
+        time.sleep(5); d.shot(f"run{run}-01-title")
+        entry = {"run": run, "menu": ok_menu, "menu_marker": marker,
+                 "menu_seconds": round(menu_s)}
         if run == 1 and ok_menu:
-            d.click_text(["单人游戏"], (640, 285), "run1-02-pre-singleplayer", wait=5)
+            d.click_coord("run1-02-pre-singleplayer", COORD_SINGLEPLAYER, wait=5)
             d.shot("run1-03-world-list")
-            d.click_text(["创建新的世界", "创建新世界"], (460, 670), "run1-04-pre-create", wait=5)
+            d.click_coord("run1-04-pre-create", COORD_CREATE_WORLD, wait=5)
             d.shot("run1-05-create-default")
-            d.click_text(["创建新的世界"], (460, 670), "run1-06-pre-confirm", wait=5)
-            summary["world_entered"] = d.wait_log("logged in with entity id", 900, "world entry")
+            d.click_coord("run1-06-pre-confirm", COORD_CREATE_WORLD, wait=5)
+            ok_world, _, world_s = d.wait_log_any(
+                WORLD_MARKERS, a.world_timeout, "world entry")
+            summary["world_entered"] = ok_world
+            summary["world_seconds"] = round(world_s)
             time.sleep(20); d.shot("run1-07-in-world")
             if summary["world_entered"]:
                 d.key("u", wait=5); d.shot("run1-08-questbook-u")
