@@ -19,6 +19,16 @@ MENU_TIMEOUT = 360
 WORLD_TIMEOUT = 480
 MENU_MARKERS = [r"Game took [\d.]+\s*s", r"Sound engine started"]
 WORLD_MARKERS = [r"logged in with entity id", r"joined the game"]
+# "logged in" fires while the client still shows the terrain-loading
+# screen (observed: U-key shots all loading screen after a fixed 20s
+# sleep on software rendering). No log line marks terrain done, so poll
+# the screen: OCR for loading phrases until gone twice in a row, after a
+# minimum extra wait. Timeout generous; chunks stream slowly under Xvfb.
+TERRAIN_TIMEOUT = 600
+TERRAIN_MIN_WAIT = 45
+LOADING_PHRASES = ["加载地形", "正在加载", "生成区块", "Loading terrain",
+                   "Generating chunks", "Loading world"]
+QUESTBOOK_PHRASES = ["坠星序章", "序章", "任务书", "主线"]
 # 1280x720, guiScale 3, window at 0,0 under Xvfb (v4.0.9 shots, window
 # interior offset removed): singleplayer centre (640,320) -- the old OCR
 # fallback y=285 sat just above the button; create buttons centre (400,685).
@@ -70,6 +80,69 @@ class Driver:
                     if w and w[0] == phrase[0]:
                         return x + wd // 2, y + ht // 2
         return None
+    def ocr_text(self, png):
+        try:
+            r = sh("tesseract", png, "stdout", "-l", "chi_sim+eng", timeout=30)
+            return r.stdout or ""
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return None
+    def wait_terrain_loaded(self, timeout=TERRAIN_TIMEOUT):
+        """Wait until the terrain-loading screen is gone.
+
+        Login log != playable: chunks still stream behind the loading
+        screen and keypresses (U) are swallowed. Require TERRAIN_MIN_WAIT
+        elapsed AND two consecutive screenshots (10s apart) with no
+        loading phrase. Returns (ok, elapsed). Screenshots each poll
+        overwrite terrain-wait.png so a timeout keeps the last screen.
+        """
+        t0, clear_streak, ocr_failures = time.time(), 0, 0
+        while time.time() - t0 < timeout:
+            if self.proc.poll() is not None:
+                print(f"terrain: client exited {self.proc.returncode}", flush=True)
+                return False, time.time() - t0
+            elapsed = time.time() - t0
+            if elapsed >= TERRAIN_MIN_WAIT:
+                png = self.shot("terrain-wait")
+                text = self.ocr_text(png)
+                if text is None:  # OCR unavailable: fixed extra wait, no fake pass
+                    ocr_failures += 1
+                    print(f"terrain: OCR failed {ocr_failures}/3", flush=True)
+                    if ocr_failures >= 3 and elapsed >= 180:
+                        print("terrain: OCR fallback, proceeding after 180s",
+                              flush=True)
+                        return True, time.time() - t0
+                    time.sleep(10); continue
+                hit = [p for p in LOADING_PHRASES if p in text]
+                if hit:
+                    clear_streak = 0
+                    print(f"terrain: still loading {hit} at {elapsed:.0f}s",
+                          flush=True)
+                else:
+                    clear_streak += 1
+                    print(f"terrain: no loading text ({clear_streak}/2) "
+                          f"at {elapsed:.0f}s", flush=True)
+                    if clear_streak >= 2:
+                        return True, time.time() - t0
+            time.sleep(10)
+        print(f"terrain: timeout {timeout}s", flush=True)
+        return False, time.time() - t0
+    def open_quest_book(self, attempts=3):
+        """Press U and OCR-confirm the quest book actually opened."""
+        for i in range(1, attempts + 1):
+            self.key("u", wait=5)
+            png = self.shot("run1-08-questbook-u")
+            text = self.ocr_text(png) or ""
+            if any(p in text for p in QUESTBOOK_PHRASES):
+                print(f"quest book: OCR confirmed attempt {i}", flush=True)
+                return True
+            hit = [p for p in LOADING_PHRASES if p in text]
+            print(f"quest book: attempt {i} not confirmed "
+                  f"(loading={hit}), waiting", flush=True)
+            if hit:  # still loading: wait it out, then retry U
+                self.wait_terrain_loaded()
+            else:
+                time.sleep(15)
+        return False
     def click_coord(self, name, pos, wait=3):
         """Screenshot the stage, then click fixed calibrated coordinates."""
         self.shot(name)
@@ -159,6 +232,7 @@ def main():
     ap.add_argument("--cold-starts", type=int, default=3)
     ap.add_argument("--menu-timeout", type=int, default=MENU_TIMEOUT)
     ap.add_argument("--world-timeout", type=int, default=WORLD_TIMEOUT)
+    ap.add_argument("--terrain-timeout", type=int, default=TERRAIN_TIMEOUT)
     a = ap.parse_args()
     work, shots = os.path.abspath(a.work), os.path.abspath(a.shots)
     d = Driver(work, shots)
@@ -180,10 +254,13 @@ def main():
                 WORLD_MARKERS, a.world_timeout, "world entry")
             summary["world_entered"] = ok_world
             summary["world_seconds"] = round(world_s)
-            time.sleep(20); d.shot("run1-07-in-world")
+            if ok_world:
+                ok_terrain, terrain_s = d.wait_terrain_loaded(a.terrain_timeout)
+                summary["terrain_loaded"] = ok_terrain
+                summary["terrain_seconds"] = round(terrain_s)
+            d.shot("run1-07-in-world")
             if summary["world_entered"]:
-                d.key("u", wait=5); d.shot("run1-08-questbook-u")
-                summary["quest_book"] = True
+                summary["quest_book"] = d.open_quest_book()
                 d.click(90, 360, wait=3)  # expand chapter list (left arrow)
                 d.shot("run1-09-chapters")
                 for i, name in enumerate(["铁魔法", "沉浸日常", "机械动力", "玄幻修仙", "战斗与枪械"]):
