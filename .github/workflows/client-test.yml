@@ -1,0 +1,60 @@
+name: client-test
+# Public-repo standard runner (4 vCPU / 16 GB) is free; replaces Codespaces.
+on:
+  workflow_dispatch:
+    inputs:
+      mrpack_url:
+        description: "mrpack 直链（Release 资产 URL）；留空则用仓库 releases/ 下最新 Normal 包"
+        required: false
+        type: string
+      cold_starts:
+        description: "冷启动次数（成品规矩 ≥3）"
+        required: false
+        default: "3"
+        type: string
+permissions:
+  contents: read
+jobs:
+  client-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install Xvfb / xdotool / OCR / software GL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-chi-sim \
+            libgl1-mesa-dri mesa-utils libopenal1 fonts-noto-cjk
+      - name: Resolve mrpack
+        id: pack
+        run: |
+          if [ -n "${{ inputs.mrpack_url }}" ]; then
+            echo "src=${{ inputs.mrpack_url }}" >> "$GITHUB_OUTPUT"
+          else
+            f=$(ls -v releases/StarabyssChronicle-Normal-*.mrpack | tail -1)
+            echo "src=$f" >> "$GITHUB_OUTPUT"; echo "using $f"
+          fi
+      - name: Install pack + NeoForge client
+        run: python3 scripts/install_pack.py --mrpack "${{ steps.pack.outputs.src }}" --work mc-test
+      - name: Drive client (world + U quest book + chapters)
+        run: |
+          Xvfb :99 -screen 0 1280x720x24 &
+          sleep 2
+          python3 scripts/drive_client.py --work mc-test --shots shots \
+            --cold-starts "${{ inputs.cold_starts }}"
+      - name: Upload screenshots + logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-test-evidence
+          path: |
+            shots/
+            mc-test/client-run*.log
+            mc-test/instance/logs/latest.log
+            mc-test/instance/crash-reports/
+          if-no-files-found: warn
+          retention-days: 14
