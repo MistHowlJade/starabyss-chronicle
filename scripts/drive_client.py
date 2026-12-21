@@ -263,7 +263,7 @@ def main():
                 summary["quest_book"] = d.open_quest_book()
                 d.click(90, 360, wait=3)  # expand chapter list (left arrow)
                 d.shot("run1-09-chapters")
-                for i, name in enumerate(["铁魔法", "沉浸日常", "机械动力", "玄幻修仙", "战斗与枪械"]):
+                for i, name in enumerate(["铁魔法", "沉浸日常", "机械动力", "玄幻修仙", "战斗与枪械", "青木灵植", "血契献祭", "星铸锻造", "御龙血脉"]):
                     png = d.shot(f"run1-10-list-{i}")
                     pos = d.ocr_find(png, [name])
                     if pos:
