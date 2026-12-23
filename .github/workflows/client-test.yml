@@ -1,23 +1,118 @@
 name: client-test
+# One run = three variants in parallel (matrix) in ONE format,
+# each cold_starts=3. Release gate = two runs (format=mrpack and
+# format=cf, variants=all, cold_starts=3): six cells, each format
+# walks its own install path, neither stands in for the other.
 # Public-repo standard runner (4 vCPU / 16 GB) is free; replaces Codespaces.
+# v7.6.0. Fill the three pack URLs from a PRE-RELEASE (draft asset
+# links do not download unauthenticated), asset names
+# StarabyssChronicle-{Normal,Skyblock,Hardcore}-v7.6.0.mrpack for
+# format=mrpack, ...-v7.6.0-CF.zip for format=cf.
+# sha256 defaults below are the REAL v7.6.0 mrpack hashes
+# (sha256sum of the delivered packs, 2026-12-24). A format=cf run
+# MUST override all three *_sha256 inputs with the CF-zip hashes
+# (see RUNBOOK-v760 table); leaving an mrpack default in a cf run
+# fails closed at the Resolve sha256sum -c step.
+# boss_entity defaults to starabyss:abyss_lord; the visual
+# sequence (summon/phase2 shield/phase3 shots) keys on its announce
+# lines. Empty is allowed ONLY as a knowing deferral (boss checks
+# stay red); a malformed id fails prepare. shader_probe=on is a
+# NON-GATING Iris probe under software GL (no GPU): see RUNBOOK-v760.
+# scripts/prepare_matrix.py fails closed on unknown format, URL
+# without v7.6.0, URL suffix not matching format (.mrpack vs
+# -CF.zip), placeholder/non-hex/known-old sha (incl. all six
+# v7.5.0 hashes), or cold_starts < 3 (sole exception:
+# variants=normal + cold_starts=1 quick-verify) -- before any
+# client starts. A red Resolve step means wrong pack, stop;
+# never delete the check.
 on:
   workflow_dispatch:
     inputs:
-      mrpack_url:
-        description: "mrpack 直链（Release 资产 URL）；留空则用仓库 releases/ 下最新 Normal 包"
+      variants:
+        description: "跑哪些版：all 三版并行 / 单版重跑"
+        required: false
+        default: "all"
+        type: choice
+        options: ["all", "normal", "skyblock", "hardcore"]
+      format:
+        description: "安装格式：mrpack / cf（CF zip）；发布门槛两种各跑一次 all+cold_starts=3"
+        required: false
+        default: "mrpack"
+        type: choice
+        options: ["mrpack", "cf"]
+      normal_url:
+        description: "Normal 包直链（Release 资产 URL，后缀须与 format 一致）"
         required: false
         type: string
+      skyblock_url:
+        description: "Skyblock 包直链"
+        required: false
+        type: string
+      hardcore_url:
+        description: "Hardcore 包直链"
+        required: false
+        type: string
+      normal_sha256:
+        description: "Normal v7.6.0 期望 sha256（默认=mrpack 真实哈希；format=cf 必须改填 CF zip 哈希）"
+        required: false
+        default: "e4716b4b59086c3ca1e9c2126b6fdf2f2b0a58ebf95f448f43be96e8816bf86a"
+        type: string
+      skyblock_sha256:
+        description: "Skyblock v7.6.0 期望 sha256（默认=mrpack 真实哈希；format=cf 必须改填 CF zip 哈希）"
+        required: false
+        default: "3465f655c491430829a57e62391cfea659387bbc036966a5209af370d5869198"
+        type: string
+      hardcore_sha256:
+        description: "Hardcore v7.6.0 期望 sha256（默认=mrpack 真实哈希；format=cf 必须改填 CF zip 哈希）"
+        required: false
+        default: "b5140624b04192473185600941b2f797b205db590ae4f2ef74d8a707d6902afb"
+        type: string
+      boss_entity:
+        description: "Boss 实体 id（默认 starabyss:abyss_lord，三阶段观感序列靠其台词判定；留空=Boss 检查保持红、不得宣称已验）"
+        required: false
+        default: "starabyss:abyss_lord"
+        type: string
+      shader_probe:
+        description: "Iris 光影探针（非判定项，软件 GL 无 GPU；on 时预置 iris.properties 启用 Complementary Reimagined）"
+        required: false
+        default: "off"
+        type: choice
+        options: ["off", "on"]
       cold_starts:
-        description: "冷启动次数（成品规矩 ≥3）"
+        description: "冷启动次数（成品规矩 ≥3，prepare 步强制；唯一例外 variants=normal 且 =1 普通版快速验通）"
         required: false
         default: "3"
         type: string
 permissions:
   contents: read
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pick
+        env:
+          VARIANTS: ${{ inputs.variants }}
+          FORMAT: ${{ inputs.format }}
+          NORMAL_URL: ${{ inputs.normal_url }}
+          SKYBLOCK_URL: ${{ inputs.skyblock_url }}
+          HARDCORE_URL: ${{ inputs.hardcore_url }}
+          NORMAL_SHA: ${{ inputs.normal_sha256 }}
+          SKYBLOCK_SHA: ${{ inputs.skyblock_sha256 }}
+          HARDCORE_SHA: ${{ inputs.hardcore_sha256 }}
+          COLD_STARTS: ${{ inputs.cold_starts }}
+          BOSS_ENTITY: ${{ inputs.boss_entity }}
+        run: python3 scripts/prepare_matrix.py >> "$GITHUB_OUTPUT"
   client-test:
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    name: client-test (${{ matrix.variant }}:${{ matrix.format }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -29,28 +124,52 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb xdotool imagemagick tesseract-ocr tesseract-ocr-chi-sim \
             libgl1-mesa-dri mesa-utils libopenal1 fonts-noto-cjk
-      - name: Resolve mrpack
-        id: pack
+      - name: Resolve pack (download + sha256 bind)
         run: |
-          if [ -n "${{ inputs.mrpack_url }}" ]; then
-            echo "src=${{ inputs.mrpack_url }}" >> "$GITHUB_OUTPUT"
+          # Filename matches the format being proven; install_pack.py
+          # detects mrpack vs CF zip from zip contents, but the name
+          # must not mislead evidence readers.
+          if [ "${{ matrix.format }}" = "cf" ]; then
+            PACK_FILE=pack-CF.zip
           else
-            f=$(ls -v releases/StarabyssChronicle-Normal-*.mrpack | tail -1)
-            echo "src=$f" >> "$GITHUB_OUTPUT"; echo "using $f"
+            PACK_FILE=pack.mrpack
           fi
+          echo "PACK_FILE=$PACK_FILE" >> "$GITHUB_ENV"
+          curl -fL "${{ matrix.url }}" -o "$PACK_FILE"
+          echo "${{ matrix.sha256 }}  $PACK_FILE" | sha256sum -c -
       - name: Install pack + NeoForge client
-        run: python3 scripts/install_pack.py --mrpack "${{ steps.pack.outputs.src }}" --work mc-test
-      - name: Drive client (world + U quest book + chapters)
+        # --mrpack is install_pack.py's legacy arg name; it accepts
+        # a CF zip path too and detects format from contents.
+        run: python3 scripts/install_pack.py --mrpack "$PACK_FILE" --work mc-test
+      - name: Shader probe preset (optional, non-gating, software GL)
+        if: inputs.shader_probe == 'on'
+        run: |
+          ls -la mc-test/instance/shaderpacks/ || echo "no shaderpacks dir"
+          PACK=$(ls mc-test/instance/shaderpacks/ 2>/dev/null | grep -i ComplementaryReimagined | head -n1 || true)
+          if [ -n "$PACK" ]; then
+            mkdir -p mc-test/instance/config
+            printf 'enableShaders=true\nshaderPack=%s\n' "$PACK" > mc-test/instance/config/iris.properties
+            cat mc-test/instance/config/iris.properties
+          else
+            echo "::warning::shader_probe=on but no ComplementaryReimagined pack in instance/shaderpacks; probe will record no-shader evidence, verdict unaffected"
+          fi
+          glxinfo -B || true
+      - name: Drive client (world + quest book + chapters + watcher + boss 3-phase)
         run: |
           Xvfb :99 -screen 0 1280x720x24 &
           sleep 2
           python3 scripts/drive_client.py --work mc-test --shots shots \
-            --cold-starts "${{ inputs.cold_starts }}"
+            --cold-starts "${{ inputs.cold_starts }}" \
+            --variant "${{ matrix.variant }}" \
+            --pack-format "${{ matrix.format }}" \
+            --boss-entity "${{ inputs.boss_entity }}" \
+            ${{ inputs.shader_probe == 'on' && '--shader-probe' || '' }} \
+            --pack-sha256 "${{ matrix.sha256 }}"
       - name: Upload screenshots + logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: client-test-evidence
+          name: client-test-evidence-v760-${{ matrix.variant }}-${{ matrix.format }}-${{ github.run_id }}
           path: |
             shots/
             mc-test/client-run*.log
@@ -58,3 +177,6 @@ jobs:
             mc-test/instance/crash-reports/
           if-no-files-found: warn
           retention-days: 14
+      - name: Verdict gate (summary.json -> job pass/fail)
+        if: always()
+        run: python3 scripts/verdict_gate.py --github-summary --expect "${{ matrix.variant }}:${{ matrix.format }}" shots/summary.json
