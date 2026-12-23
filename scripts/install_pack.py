@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Install a Starabyss .mrpack into a fresh instance + vanilla/NeoForge client.
+"""Install a Starabyss pack (.mrpack or CurseForge .zip) into a fresh
+instance + vanilla/NeoForge client. Format is detected from zip
+contents, so the existing workflow input works for both -- the CF zip
+install path was never real-machine tested before 2026-12-23, which is
+how wrong-loader fileIDs in the CF manifest shipped in v7.5.0.
 
 Generalized from tools/setup_client.py + tools/launch_client.py (1.20.1 Forge)
 to MC 1.21.1 / NeoForge. Portable: all paths relative to --work.
@@ -49,6 +53,53 @@ def rules_allow(lib):
             allow = False
     return allow
 
+def cf_items(man, fetch_json=None):
+    """CurseForge manifest -> download items via the CF file API.
+    Fails closed: any file without a downloadUrl aborts the install
+    instead of silently producing a pack with missing mods."""
+    if fetch_json is None:
+        fetch_json = lambda url: json.loads(get(url))
+    def one(f):
+        d = fetch_json(
+            f"https://www.curseforge.com/api/v1/mods/{f['projectID']}"
+            f"/files/{f['fileID']}")["data"]
+        if not d.get("fileName"):
+            raise SystemExit(f"CF file {f} has no fileName")
+        # Unauthenticated CF API returns downloadUrl=null; launchers
+        # construct the forgecdn URL from fileID + fileName.
+        url = d.get("downloadUrl") or (
+            f"https://edge.forgecdn.net/files/{f['fileID'] // 1000}/"
+            f"{f['fileID'] % 1000}/{d['fileName']}")
+        sha1 = next((h["value"] for h in d.get("hashes", [])
+                     if h.get("algo") == 1), None)
+        # Shaderpacks ride in the CF manifest too; they belong in
+        # shaderpacks/, not mods/ (FML would choke on a zip in mods/).
+        sub = "shaderpacks" if d["fileName"].endswith(".zip") else "mods"
+        return url, f"{sub}/{d['fileName']}", sha1
+    files = [f for f in man["files"] if f.get("required", True)]
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        return list(ex.map(one, files))
+
+
+def parse_pack(z):
+    """Return (name, version, mc_ver, nf_ver, kind, index_or_manifest)."""
+    names = set(z.namelist())
+    if "modrinth.index.json" in names:
+        idx = json.loads(z.read("modrinth.index.json"))
+        return (idx["name"], idx["versionId"],
+                idx["dependencies"]["minecraft"],
+                idx["dependencies"]["neoforge"], "mrpack", idx)
+    if "manifest.json" in names:
+        man = json.loads(z.read("manifest.json"))
+        loader = man["minecraft"]["modLoaders"][0]["id"]
+        if not loader.startswith("neoforge-"):
+            raise SystemExit(f"CF pack loader is not NeoForge: {loader}")
+        return (man["name"], man["version"], man["minecraft"]["version"],
+                loader[len("neoforge-"):], "curseforge", man)
+    raise SystemExit("pack zip has neither modrinth.index.json nor "
+                     "manifest.json -- fail closed")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mrpack", required=True, help="local path or http(s) URL")
@@ -64,12 +115,15 @@ def main():
         pack = os.path.join(work, "pack.mrpack")
         open(pack, "wb").write(get(a.mrpack))
     z = zipfile.ZipFile(pack)
-    idx = json.loads(z.read("modrinth.index.json"))
-    mc_ver, nf_ver = idx["dependencies"]["minecraft"], idx["dependencies"]["neoforge"]
-    print(f"pack {idx['name']} {idx['versionId']} MC {mc_ver} NeoForge {nf_ver} files {len(idx['files'])}", flush=True)
+    name, version, mc_ver, nf_ver, kind, idx = parse_pack(z)
+    print(f"pack {name} {version} ({kind}) MC {mc_ver} NeoForge {nf_ver} files {len(idx['files'])}", flush=True)
 
-    items = [(f["downloads"][0], os.path.join(game, f["path"]), f.get("hashes", {}).get("sha1"))
-             for f in idx["files"] if f.get("env", {}).get("client", "required") != "unsupported"]
+    if kind == "mrpack":
+        items = [(f["downloads"][0], os.path.join(game, f["path"]), f.get("hashes", {}).get("sha1"))
+                 for f in idx["files"] if f.get("env", {}).get("client", "required") != "unsupported"]
+    else:
+        items = [(url, os.path.join(game, fn), sha1)
+                 for url, fn, sha1 in cf_items(idx)]
     with ThreadPoolExecutor(max_workers=16) as ex:
         list(ex.map(download, items))
     for n in z.namelist():

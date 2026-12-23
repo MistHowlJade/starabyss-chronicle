@@ -1,5 +1,57 @@
 #!/usr/bin/env python3
-"""Launch the client under Xvfb, create a world, press U, screenshot chapters.
+"""v7.6: three-variant x two-format (mrpack / CF zip) Actions matrix
+for v7.6.0 (prologue marker 【v7.6.0 星渊修复版】 OCR phrases -- OCR
+keys ONLY on v7.6 (【v7.6.0】/星渊修复版/v7.6.0/v7.6), never
+v7.5/星渊玉衡版 or older, so a v7.5.0 (or older) pack cannot fake
+v7.6.0 quest-book evidence; 60 chapters ch00-ch59 as v7.5.0.
+Format is recorded via --pack-format into summary.json pack_format
+and gated in compute_verdict, so mrpack evidence cannot stand in
+for a CF-zip cell (or vice versa); install itself is format-blind
+here -- scripts/install_pack.py detects mrpack vs CF zip from zip
+contents.
+ch59 裂隙那一头 Boss chapter). NEW in v5.1: Boss VISUAL sequence
+for starabyss:abyss_lord (registered in the v5.0 core, default
+--boss-entity): summon shot run1-16-boss (phase-1 purple bossbar),
+Health set to 350f -> phase 2 渊涌 announce + debut shield (10 s
+starlight particle ring) shot run1-16b-boss-phase2, Health set to
+140f -> phase 3 狂渊 (red bossbar, soul-fire embers after the
+shield expires) shot run1-16c-boss-phase3, then kill boss+minions
+and gone-marker. Phase evidence = announce lines in the client
+log (boss_phase2/boss_phase3 checks) + human eyeball of bossbar/
+shield particles/phase look; a non-abyss_lord --boss-entity has
+no such announce lines, so the phase checks stay red by design.
+Carries v5.0 Boss summon verification (summoned 6 blocks ahead
+in creative QA world, present-marker, kill, gone-marker).
+(2) Optional non-gating Iris shader probe (--shader-probe): Actions
+standard runners have no GPU, Xvfb + Mesa llvmpipe software GL only,
+so a Complementary shaderpack may compile yet run at slideshow fps
+or fail; the probe only records log evidence + run1-18-shader.png
+and NEVER gates the verdict nor represents player fps/looks.
+Carries v4.9: (1) wait for the create-world
+screen by OCR before touching variant settings -- v4.7.0 evidence
+(v470-shots2) shows the create screen only appears ~20s after the
+singleplayer click (datapack prep "正在准备生成世界" screen), so
+the old fixed 5s clicks landed on the loading screen and the final
+(400,685) click confirmed a DEFAULT world; skyblock/hardcore setup
+would have OCR-failed on the loading screen while a wrong-settings
+world generated anyway. (2) Watcher (守望者) verification: enable
+Allow Commands on the create screen (Open-to-LAN cheats fallback if
+the world auto-created / cheats stayed off), summon
+starabyss:abyss_watcher in front of the player via chat command,
+screenshot, right-click for dialogue, judge by log markers +
+dialogue OCR (nameplate alone never passes).
+Carries v4.6 line D: invalid-residual classification (air/byg/other, all
+must be 0 -- v4.5.0 Normal client run had invalid air=1 from
+structure-template ItemStacks and byg: tag missing-refs that the
+old "invalid item" counter never saw), screenshot non-blank
+inventory (250-byte blank shots after the v4.5 run1 crash must
+fail, not pass as evidence), pack_sha256 must be recorded 64-hex,
+variant-specific manual screenshot checklist, and --self-check
+dry-run (no client launch). v4.6 added ch58 星渊群像 (59 chapters
+in the v4.6.0 packs, verified in-pack); v4.7 chapter count is a
+placeholder until the v4.7 packs exist.
+
+Launch the client under Xvfb, create a world, press U, screenshot chapters.
 
 Main-menu readiness is judged from the client LOG, never OCR: Actions run
 reached the menu at "Game took 175s" but "Sound engine started" never
@@ -9,7 +61,25 @@ fixed coordinates calibrated from v4.0.9 Codespace shots (1280x720,
 guiScale 3), screenshotting before each click; OCR (tesseract chi_sim) is
 kept only for locating chapter names in the quest book, where positions
 scroll. Every stage screenshots immediately so a timeout keeps evidence.
-Exit 0 only if world entered + quest book opened; else 1 with summary.json.
+Exit 0 only if world entered + quest book opened + variant_setup.ok;
+else 1 with summary.json (which also carries a stricter verdict dict).
+
+v4.5 line A (on v4.4.0 packs): quest-book OCR phrases expanded and U is
+pressed ONCE (v4.4.0 Normal run: book visibly open in run1-08 screenshot
+yet summary quest_book=false -- OCR missed, and blind re-presses toggle
+the book shut); chapter-found OCR now also counts as quest-book evidence.
+Chapter list adds ch56 四线深化 (title fixed in v4.4.0) + ch57 星渊终局.
+Verdict requires the requested cold-start count, zero crash reports and
+no FATAL log lines; summary records pack_sha256 when passed by workflow.
+v4.4 line C hardening over the v4.3 line-D version: variant setup is
+verified against the whole create screen (skyblock needs the 世界类型
+label AND Skyblock value; hardcore needs 难度+困难 AND 生存, never 极限),
+a failed setup ABORTS world creation instead of creating the wrong
+world, a stuck (unchanging) screen fails early, OCR per-char fallback
+only matches consecutive characters, and summary.json gains verdict{}
++ aggregated click_methods. Chapter list adds v4.3 ch53-55 (ch56 has
+no chapter title in the pack, so it cannot be OCR-searched; check its
+list entry visually in run1-09-chapters.png).
 """
 import argparse, json, os, re, subprocess, sys, time, uuid
 
@@ -28,12 +98,546 @@ TERRAIN_TIMEOUT = 600
 TERRAIN_MIN_WAIT = 45
 LOADING_PHRASES = ["加载地形", "正在加载", "生成区块", "Loading terrain",
                    "Generating chunks", "Loading world"]
-QUESTBOOK_PHRASES = ["坠星序章", "序章", "任务书", "主线"]
+# Prologue marker full text is 【v7.6.0 星渊修复版】 (the shipped
+# v7.6.0 packs' marker, verified against the delivered packs);
+# OCR phrases also key on 【v7.6.0】 / 星渊修复版 / v7.6.0 / v7.6
+# in case OCR drops brackets or part of the name. Do NOT add
+# "v7.5" / "星渊玉衡版" (or older) back: a v7.5.0 pack must not
+# fake v7.6.0 quest-book evidence (unit test drives a v7.5-marker
+# screen through open_quest_book and requires no confirmation).
+# NOTE v4.7.0 run1-08 shows the book OPEN with the marker visible
+# yet OCR missed every phrase (quest_book=false): OCR false must
+# be judged by a human looking at run1-08/09, never auto-passed
+# or auto-failed.
+PROLOGUE_MARKER = "【v7.6.0 星渊修复版】"
+QUESTBOOK_PHRASES = ["坠星序章", "序章", "任务书", "主线", "本章总览",
+                     "本章", "个任务", "奖励", PROLOGUE_MARKER,
+                     "【v7.6.0】", "星渊修复版", "v7.6.0", "v7.6"]
 # 1280x720, guiScale 3, window at 0,0 under Xvfb (v4.0.9 shots, window
 # interior offset removed): singleplayer centre (640,320) -- the old OCR
 # fallback y=285 sat just above the button; create buttons centre (400,685).
-COORD_SINGLEPLAYER = (640, 320)
+# v4.7.0 title screenshot (v470-shots2 run1-02): 单人游戏 button
+# spans y~276-319, so centre y=298; the old 320 sat on/below the
+# bottom edge. OCR-locate the label first, this is only fallback.
+COORD_SINGLEPLAYER = (640, 298)
 COORD_CREATE_WORLD = (400, 685)
+# --- v4.3 line D: variant world setup (skyblock / hardcore) ---
+# Static audit (v430-work/test/AUDIT-v430-lineD.md): neither pack presets
+# its world settings. Skyblock ships SkyblockBuilder+DefaultWorldType but
+# NO config for either, so a default create makes normal terrain under
+# skyblock quests. Hardcore ships profile="hardcore" (breakthrough fail /
+# death XP loss in the core mod) but no difficulty preset: vanilla default
+# is Survival + Normal difficulty. NOTE hardcore here is NOT vanilla
+# hardcore mode: the quest book promises respawn weakness and beds, so
+# game mode must stay Survival (生存) and only difficulty goes to Hard
+# (困难). Clicking into 极限 (vanilla hardcore, permadeath->spectator)
+# would break the pack's death design.
+# Create-world button positions are NOT calibrated from screenshots for
+# these sub-screens, so every step is OCR-first: locate the button label,
+# click it, screenshot, OCR-verify the new state, and record failure in
+# summary.json instead of silently creating the wrong world. Fixed
+# fallbacks (1280x720 guiScale 3, vanilla layout estimate) are used only
+# when OCR cannot find the label, and are flagged as fallback in summary.
+# v7.6.0 packs: 60 chapters (ch00-ch59, same layout as v7.5.0;
+# ch59 裂隙那一头 Boss chapter), 普通 410 Mod/5318 任务、空岛
+# 365/5323、硬核 416/5318. If a future build adds a chapter,
+# update EXPECTED_CHAPTER_COUNT + VARIANT_CHAPTERS and re-run
+# tests BEFORE syncing (RUNBOOK-v760 §0).
+EXPECTED_CHAPTER_COUNT = 60
+_NEW_CHAPTERS = ["青木灵植", "血契献祭", "星铸锻造", "御龙血脉",
+                 "守望者指引", "天赋星图", "星渊商店", "四线深化",
+                 "星渊终局", "星渊群像", "裂隙那一头"]  # + ch59 Boss (v5.0.0)
+VARIANT_CHAPTERS = {
+    "normal": ["坠星序章", "玄幻修仙"] + _NEW_CHAPTERS + ["铁魔法", "机械动力"],
+    "skyblock": ["坠星序章", "空岛生存", "空岛村民", "空岛远行"] + _NEW_CHAPTERS,
+    "hardcore": ["坠星序章", "玄幻修仙"] + _NEW_CHAPTERS + ["铁魔法", "机械动力"],
+}
+SKY_WORLD_TYPE_PHRASES = ["Skyblock", "skyblock", "空岛"]
+HARD_DIFFICULTY_PHRASES = ["困难", "Hard"]
+SURVIVAL_PHRASES = ["生存", "Survival"]
+VANILLA_HARDCORE_PHRASES = ["极限", "Hardcore"]
+# Fallback click points (uncalibrated estimate, OCR preferred):
+COORD_GAME_MODE = (415, 300)
+COORD_DIFFICULTY = (865, 300)
+COORD_MORE_OPTIONS = (640, 470)
+COORD_WORLD_TYPE = (640, 300)
+COORD_DONE = (640, 685)
+# Allow Commands toggle sits on the create screen beside 更多世界选项
+# (vanilla 1.21.1 layout estimate, OCR preferred, fallback flagged):
+COORD_ALLOW_COMMANDS = (415, 380)
+# Pause-menu / LAN-screen fallbacks (uncalibrated estimates, OCR first):
+COORD_OPEN_LAN = (640, 470)
+COORD_ALLOW_CHEATS = (640, 360)
+COORD_START_LAN = (640, 685)
+# Create screen appears only after datapack prep (~20s in v4.7.0
+# evidence, longer on slow runners); poll OCR instead of fixed sleeps.
+CREATE_SCREEN_TIMEOUT = 240
+INTEGRATED_SERVER_MARKER = "Starting integrated minecraft server"
+# --- v4.9: Watcher （守望者） verification ---
+# Entity starabyss:abyss_watcher (v4.7.0 NPC: right-click cycles 8
+# dialogue lines via sendSystemMessage -> chat + client log [CHAT]).
+# Commands need cheats: Allow Commands ON at create time (primary),
+# or Open to LAN -> Allow Cheats ON in-world (fallback, also the only
+# path if the world auto-created with defaults). Without either,
+# /summon is permission-denied and watcher checks stay red -- that
+# is honest failure, not something to waive silently.
+WATCHER_ENTITY = "starabyss:abyss_watcher"
+WATCHER_SUMMON_CMD = ("execute at @s run summon "
+                      "starabyss:abyss_watcher ^ ^ ^3")
+WATCHER_PRESENT_CMD = ("execute if entity "
+                       "@e[type=starabyss:abyss_watcher,distance=..8] "
+                       "run say WATCHER_QA_PRESENT")
+WATCHER_TP_CMD = ("tp @e[type=starabyss:abyss_watcher,limit=1,"
+                  "sort=nearest] ^ ^ ^2")
+# Dialogue OCR phrases: distinctive snippets of the 8 lines (zh).
+# "守望者" alone is NOT here: the nameplate shows it without any
+# dialogue happening, so it must never pass the dialogue check.
+WATCHER_DIALOGUE_PHRASES = ["你来了", "裂隙边上", "别急着赶路",
+                            "任务书翻到", "芷蘅守田", "灵石别攒",
+                            "我守的从来不是", "四条路不必",
+                            "放在你家门口", "星渊之心面前"]
+PERMISSION_DENIED_PHRASES = ["没有权限", "没有使用该命令的权限",
+                             "Unknown or incomplete command",
+                             "未知或不完整的命令"]
+# --- v5.1: Boss summon + three-phase visual verification ---
+# starabyss:abyss_lord is registered in the v5.0 core (boss line A
+# report: 700 HP base, purple ServerBossEvent bar, phase 2 渊涌
+# 33-66% with debut 10 s shield + starlight particle ring, phase 3
+# 狂渊 <33% red bar + soul-fire embers; phase is derived from the
+# health fraction every tick in AbyssLordEntity.updatePhase, so
+# setting Health via /data modify triggers the real transition,
+# announce line, shield and bar rename -- no damage-cap/shield
+# arithmetic needed). Absolute Health values are fraction-safe
+# across the three variant multipliers (skyblock 0.85x=595 HP,
+# normal 1.0x=700, hardcore 1.3x=910): 350f = 59%/50%/38% (all
+# phase 2), 140f = 24%/20%/15% (all phase 3). If a future build
+# changes the [boss] multipliers outside ~0.75-1.5x, recheck.
+# Empty --boss-entity = not configured: verify_boss records
+# configured=False, takes no shots, boss checks stay red (honest
+# deferral, never a silent pass). prepare_matrix rejects TODO/
+# malformed ids up front.
+BOSS_ENTITY_DEFAULT = "starabyss:abyss_lord"
+BOSS_PHASE2_HEALTH = 350
+BOSS_PHASE3_HEALTH = 140
+# Announce-line snippets (zh + en lang) proving the phase really
+# transitioned; bossbar rename 渊涌/狂渊 rides the same lines.
+BOSS_PHASE2_PHRASES = ["渊水，要涨了", "星渊护体",
+                       "deep waters rise", "deep shields me"]
+BOSS_PHASE3_PHRASES = ["狂渊——把这一切都吞回去",
+                       "Mad Deep — swallow it all back"]
+BOSS_ENTITY_RE = re.compile(r"^[a-z0-9_.-]+:[a-z0-9_/.-]+$")
+def boss_commands(entity):
+    """Pure helper (unit-tested): summon/present/phase/kill/gone cmds.
+    Summon 6 blocks ahead (^ ^ ^6) so a hostile Boss is in frame but
+    not on top of the camera; present radius 16 covers wander/charge
+    during the screenshot wait. Phase steps set Health (see above)
+    on the nearest Boss; the BOSS_QA_PHASE*_SET say-markers only prove
+    the Boss was still alive after the set -- the phase itself is
+    proven by the announce line (classify_boss). Kill also clears
+    phase-2+ minions (wither skeleton / husk) so the cleanup shot is
+    really empty; kill + gone-marker leave the QA world clean for
+    cold starts 2/3 menu evidence."""
+    sel = f"@e[type={entity},distance=..32,limit=1,sort=nearest]"
+    return {
+        "summon": f"execute at @s run summon {entity} ^ ^ ^6",
+        "present": ("execute if entity "
+                    f"@e[type={entity},distance=..16] "
+                    "run say BOSS_QA_PRESENT"),
+        "phase2_health": (f"data modify entity {sel} Health "
+                          f"set value {BOSS_PHASE2_HEALTH}.0f"),
+        "phase2_marker": ("execute if entity "
+                          f"@e[type={entity},distance=..32] "
+                          "run say BOSS_QA_PHASE2_SET"),
+        "phase3_health": (f"data modify entity {sel} Health "
+                          f"set value {BOSS_PHASE3_HEALTH}.0f"),
+        "phase3_marker": ("execute if entity "
+                          f"@e[type={entity},distance=..32] "
+                          "run say BOSS_QA_PHASE3_SET"),
+        "kill": f"kill @e[type={entity},distance=..32]",
+        "kill_minions": ("kill @e[type=minecraft:wither_skeleton,"
+                         "distance=..32]"),
+        "kill_minions2": "kill @e[type=minecraft:husk,distance=..32]",
+        "gone": ("execute unless entity "
+                 f"@e[type={entity},distance=..32] "
+                 "run say BOSS_QA_GONE"),
+    }
+def boss_entity_valid(entity):
+    return bool(entity) and "TODO" not in entity \
+        and bool(BOSS_ENTITY_RE.match(entity))
+# --- v5.0: optional Iris shader probe (NON-GATING) ---
+# Actions ubuntu-24.04 standard runner: no GPU. The client runs
+# under Xvfb with LIBGL_ALWAYS_SOFTWARE=1 (see launch()), i.e. Mesa
+# llvmpipe CPU rasterisation. llvmpipe advertises modern GL, so Iris
+# + Complementary Reimagined may well compile, but at 1280x720 with
+# ~410 mods the frame time is CPU-bound: expect slideshow fps,
+# multi-minute shader compile / chunk reload, possible black or
+# half-compiled frames, and OOM risk on top of the 8G heap. Unbound
+# is heavier still -- do not probe with it. Conclusion: a shader
+# screenshot from Actions can at best prove "Iris loads the pack and
+# renders something", never player fps or final looks; therefore it
+# is an opt-in probe (workflow shader_probe=on, Reimagined only,
+# pre-launch iris.properties) and is excluded from verdict checks.
+SHADER_PROBE_PACK_HINT = "ComplementaryReimagined"
+def iris_properties_text(shaderpack_filename):
+    """Pure helper (unit-tested): config/iris.properties content the
+    workflow writes BEFORE launch when shader_probe=on. Enabling via
+    GUI mid-session (Options > Video > Shader Packs) is too fragile
+    under software GL to automate honestly."""
+    return ("enableShaders=true\n"
+            f"shaderPack={shaderpack_filename}\n")
+def classify_shader_log(logs):
+    """Pure helper (unit-tested): shader-probe evidence from log.
+    Loaded = Iris mentions the shaderpack / shaders enabled without
+    a compile failure; errors kept as excerpts. Absence of both =
+    probe inconclusive, not a pack failure (software GL)."""
+    lines = logs.splitlines()
+    loaded = [l for l in lines if "iris" in l.lower() and
+              ("shaderpack" in l.lower() or "shaders" in l.lower())]
+    errors = [l for l in lines if ("shader" in l.lower() or
+              "iris" in l.lower()) and any(
+                  w in l.lower() for w in
+                  ("error", "failed", "exception", "could not"))]
+    return {"shader_log_lines": len(loaded),
+            "shader_error_lines": len(errors),
+            "shader_error_excerpts": [l.strip()[:300]
+                                      for l in errors[:6]]}
+
+def text_has(text, phrases):
+    return bool(text) and any(p in text for p in phrases)
+
+def classify_create_screen(text):
+    """Pure helper (unit-tested): what state does OCR text show?"""
+    return {
+        "skyblock_world_type": text_has(text, SKY_WORLD_TYPE_PHRASES),
+        "hard_difficulty": text_has(text, HARD_DIFFICULTY_PHRASES),
+        "survival_mode": text_has(text, SURVIVAL_PHRASES),
+        "vanilla_hardcore_mode": text_has(text, VANILLA_HARDCORE_PHRASES),
+        "more_options_visible": text_has(text, ["更多世界选项", "More World Options"]),
+        "world_type_visible": text_has(text, ["世界类型", "World Type"]),
+        "difficulty_visible": text_has(text, ["难度", "Difficulty"]),
+        "game_mode_visible": text_has(text, ["游戏模式", "Game Mode"]),
+    }
+
+def _norm(text):
+    return re.sub(r"\s+", "", text or "")
+
+def variant_target_reached(variant, text):
+    """Pure predicate (unit-tested): is the create screen in the exact
+    state this variant needs? v4.9 tightened to label:value regexes
+    on whitespace-stripped OCR, so a stray 空岛/困难/Skyblock word
+    elsewhere on screen (quest hint, tooltip) cannot fake success --
+    the value must sit right after its label. 极限 anywhere vetoes
+    hardcore (vanilla hardcore breaks the pack death design)."""
+    t = _norm(text)
+    if variant == "skyblock":
+        return bool(re.search(r"世界类型[:：](Skyblock|空岛)", t, re.I)
+                    or re.search(r"WorldType[:：]Skyblock", t, re.I))
+    if variant == "hardcore":
+        return bool(re.search(r"难度[:：]困难", t)
+                    and re.search(r"游戏模式[:：]生存", t)
+                    and "极限" not in t)
+    return variant == "normal"
+
+def cheats_on_reached(text):
+    """Pure predicate: Allow Commands toggle shows ON. Value must
+    follow the label (开 elsewhere on screen proves nothing)."""
+    t = _norm(text)
+    return bool(re.search(r"允许命令[:：]开", t)
+                or re.search(r"AllowCommands[:：]ON", t, re.I))
+
+def lan_cheats_on_reached(text):
+    """Pure predicate: Open-to-LAN screen 允许作弊 shows ON."""
+    t = _norm(text)
+    return bool(re.search(r"允许作弊[:：]开", t)
+                or re.search(r"AllowCheats[:：]ON", t, re.I))
+
+def classify_screen(text):
+    """Pure helper (unit-tested): which screen does OCR text show?
+    Order matters: create screen also contains 创建新的世界 (its
+    confirm button), world list contains it too -- 游戏模式/难度/
+    更多世界选项 labels are create-only, 选择世界 is list-only.
+    正在准备生成世界 is ambiguous (datapack prep before the create
+    screen AND true world generation): callers must cross-check the
+    integrated-server log line before calling it 'generating'."""
+    t = _norm(text)
+    if not t:
+        return "unknown"
+    if ("游戏模式" in t and "难度" in t) or "更多世界选项" in t \
+            or "世界名称" in t:
+        return "create"
+    if "选择世界" in t:
+        return "world_list"
+    if "单人游戏" in t and "多人游戏" in t:
+        return "title"
+    if any(p in t for p in ["正在准备生成世界", "生成区块",
+                            "加载地形", "正在加载"]):
+        return "loading"
+    return "unknown"
+
+def classify_watcher(logs):
+    """Pure helper (unit-tested): Watcher evidence from client log.
+    Summoned = execute-marker say line or summon feedback naming the
+    entity; dialogue = a [CHAT]/system line carrying 守望者： plus a
+    distinctive dialogue snippet. Permission-denied lines are kept
+    as excerpts so a cheats-off failure is diagnosable, not silent."""
+    lines = logs.splitlines()
+    present = [l for l in lines if "WATCHER_QA_PRESENT" in l]
+    feedback = [l for l in lines
+                if ("Summoned new" in l or "已召唤" in l)
+                and ("守望者" in l or "abyss_watcher" in l
+                     or "Watcher" in l)]
+    dialogue = [l for l in lines if "守望者" in l
+                and any(p in l for p in WATCHER_DIALOGUE_PHRASES)]
+    denied = [l for l in lines
+              if any(p in l for p in PERMISSION_DENIED_PHRASES)]
+    return {"watcher_present_marker_log": bool(present),
+            "watcher_summon_feedback_log": bool(feedback),
+            "watcher_dialogue_log_lines": len(dialogue),
+            "watcher_dialogue_excerpts":
+                [l.strip()[:300] for l in dialogue[:4]],
+            "watcher_permission_denied_lines": len(denied),
+            "watcher_permission_excerpts":
+                [l.strip()[:300] for l in denied[:4]]}
+
+
+def classify_boss(logs, entity=""):
+    """Pure helper (unit-tested): Boss evidence from client log.
+    Summoned = BOSS_QA_PRESENT marker or summon feedback naming the
+    entity id; phase2/phase3 = the abyss_lord announce lines (the
+    same transition that renames the bossbar 渊涌/狂渊 and raises the
+    debut shield); cleaned = BOSS_QA_GONE marker after the kill.
+    A marker from a previous run cannot leak in: logs are per-run
+    files read after all cold starts."""
+    lines = logs.splitlines()
+    present = [l for l in lines if "BOSS_QA_PRESENT" in l]
+    gone = [l for l in lines if "BOSS_QA_GONE" in l]
+    feedback = [l for l in lines
+                if ("Summoned new" in l or "已召唤" in l)
+                and entity and entity.split(":")[-1] in l]
+    denied = [l for l in lines
+              if any(p in l for p in PERMISSION_DENIED_PHRASES)]
+    phase2 = [l for l in lines
+              if any(p in l for p in BOSS_PHASE2_PHRASES)]
+    phase3 = [l for l in lines
+              if any(p in l for p in BOSS_PHASE3_PHRASES)]
+    return {"boss_present_marker_log": bool(present),
+            "boss_gone_marker_log": bool(gone),
+            "boss_phase2_log": bool(phase2),
+            "boss_phase3_log": bool(phase3),
+            "boss_phase_excerpts":
+                [l.strip()[:300] for l in (phase2 + phase3)[:4]],
+            "boss_summon_feedback_log": bool(feedback),
+            "boss_permission_denied_lines": len(denied),
+            "boss_permission_excerpts":
+                [l.strip()[:300] for l in denied[:4]]}
+
+def classify_invalid(logs):
+    """Pure helper (unit-tested): split invalid residuals by kind.
+
+    v4.5.0 Normal client evidence: 1x "Tried to load invalid item:
+    'Item must not be minecraft:air'" (structure-template ItemStacks;
+    air-fix cleaned 439 stacks Normal/Hardcore, 187 Skyblock, but 3
+    jars were not in cache so residual is possible) plus byg: tag
+    missing-refs (idas:has_structure/byg_* -> byg:redwood_thicket /
+    byg:tropical_rainforest; Oh The Biomes You'll Go is not in the
+    pack) which contain no "invalid item" wording and were invisible
+    to the old counter. All counts must be 0 for a clean pass.
+    """
+    lines = logs.splitlines()
+    air = [l for l in lines if "invalid item" in l.lower()
+           and "minecraft:air" in l]
+    other = [l for l in lines if "invalid item" in l.lower()
+             and "minecraft:air" not in l]
+    # Real log shape (v4.5): header "Couldn't load tag
+    # idas:has_structure/byg_redwood_biomes as it is missing following
+    # references:" then detail "\tbyg:redwood_thicket (from mod/idas)".
+    byg = [l for l in lines if "byg" in l.lower()
+           and ("missing" in l.lower()
+                or "couldn't load tag" in l.lower()
+                or "could not load tag" in l.lower())]
+    byg_refs = sorted(set(re.findall(r"\bbyg:[a-z_]+", logs)))
+    return {"invalid_item_lines": len(air) + len(other),
+            "invalid_air_lines": len(air),
+            "invalid_other_lines": len(other),
+            "byg_missing_ref_lines": len(byg),
+            "byg_refs": byg_refs,
+            "invalid_excerpts": [l.strip()[:300] for l in (air + other)[:10]],
+            "byg_excerpts": [l.strip()[:300] for l in byg[:10]]}
+
+# Key screenshots that must exist and be non-blank. v4.5 run produced
+# 250-byte blank PNGs (run1-10-list-6..8, run1-12-final) after the
+# run1 crash; a blank key shot is missing evidence, not a pass.
+KEY_SHOTS = ["run1-01-title", "run1-07-in-world", "run1-08-questbook-u",
+             "run1-09-chapters", "run1-13-watcher",
+             "run1-14-watcher-dialogue", "run1-16-boss",
+             "run1-16b-boss-phase2", "run1-16c-boss-phase3"]
+BLANK_SHOT_MAX_BYTES = 5120
+
+def screenshot_inventory(shots_dir, cold_starts=3):
+    """Inventory key shots (unit-tested on a tmp dir)."""
+    inv = {}
+    names = KEY_SHOTS + [f"run{r}-01-title"
+                         for r in range(2, cold_starts + 1)]
+    for name in names:
+        p = os.path.join(shots_dir, name + ".png")
+        size = os.path.getsize(p) if os.path.exists(p) else None
+        inv[name] = {"size": size,
+                     "blank_suspect": size is None
+                     or size <= BLANK_SHOT_MAX_BYTES}
+    return inv
+
+def compute_verdict(summary):
+    """Pure stricter判定 for summary.json. pass = every automated check;
+    manual_review lists what a human must still eyeball (fallback clicks,
+    OCR-missed chapters, ch56 untitled entry). Exit code stays the looser
+    world+quest+setup gate so an OCR chapter miss does not discard an
+    otherwise valid run, but verdict.pass=false must not be reported as
+    a clean pass without the manual checks."""
+    setup = summary.get("variant_setup") or {}
+    methods = setup.get("click_methods") or []
+    checks = {
+        "variant_setup_ok": bool(setup.get("ok")),
+        "no_fallback_clicks": "fallback" not in methods,
+        "world_entered": bool(summary.get("world_entered")),
+        "terrain_loaded": bool(summary.get("terrain_loaded")),
+        "quest_book": bool(summary.get("quest_book")),
+        "invalid_item_lines_zero": summary.get("invalid_item_lines") == 0,
+        "invalid_air_lines_zero": summary.get("invalid_air_lines") == 0,
+        "byg_missing_ref_lines_zero":
+            summary.get("byg_missing_ref_lines") == 0,
+        "pack_sha256_recorded": bool(re.fullmatch(
+            r"[0-9a-f]{64}", summary.get("pack_sha256") or "")),
+        # Format cell identity: a summary without a recorded
+        # mrpack/cf format (old drive_client, or workflow forgot
+        # --pack-format) is missing evidence, never a pass; this
+        # is what stops mrpack evidence filling a CF-zip cell.
+        "pack_format_recorded": summary.get("pack_format")
+            in ("mrpack", "cf"),
+        "key_screenshots_nonblank": bool(summary.get("screenshots"))
+            and not any(v.get("blank_suspect")
+                        for v in summary["screenshots"].values()),
+        "mca_config_ok": summary.get("mca_config_rejected") is False,
+        "chapters_all_found": not summary.get("chapters_missing"),
+        "cold_starts_menu_all": bool(summary.get("cold_starts")) and all(
+            e.get("menu") for e in summary["cold_starts"]),
+        "cold_starts_no_crash": bool(summary.get("cold_starts")) and all(
+            e.get("exit_code") in (0, 143, -15) for e in summary["cold_starts"]),
+        "cold_starts_count": len(summary.get("cold_starts") or []) >=
+            int(summary.get("expected_cold_starts") or 3),
+        "no_crash_reports": not summary.get("crash_reports"),
+        "no_fatal_lines": summary.get("fatal_lines") == 0,
+    }
+    watcher = summary.get("watcher") or {}
+    checks["watcher_summoned"] = bool(
+        watcher.get("present_marker_log")
+        or watcher.get("summon_feedback_log"))
+    checks["watcher_dialogue"] = bool(
+        watcher.get("dialogue_log_lines") or watcher.get("dialogue_ocr"))
+    boss = summary.get("boss") or {}
+    # Unconfigured Boss (no --boss-entity) is a red check, not a
+    # skip: a v5.1 verdict must not pass without Boss evidence.
+    # Phase checks need the announce lines: summon-only evidence
+    # (the v5.0 bar) no longer passes -- bossbar/shield/phase look
+    # is the v5.1 point, and run1-16b/16c are key shots besides.
+    checks["boss_summoned"] = bool(
+        boss.get("configured")
+        and (boss.get("present_marker_log")
+             or boss.get("summon_feedback_log")))
+    checks["boss_phase2"] = bool(
+        boss.get("configured") and boss.get("phase2_log"))
+    checks["boss_phase3"] = bool(
+        boss.get("configured") and boss.get("phase3_log"))
+    checks["boss_cleaned_up"] = bool(
+        boss.get("configured") and boss.get("gone_marker_log"))
+    v = summary.get("variant")
+    if v == "skyblock":
+        checks["sky_kit_log"] = bool(summary.get("sky_kit_log"))
+    elif v == "hardcore":
+        checks["hardcore_evidence_log"] = bool(
+            summary.get("hardcore_kit_log")
+            or summary.get("profile_hardcore_log"))
+    manual = []
+    if not checks["no_fallback_clicks"]:
+        manual.append("fallback clicks used: verify run1-05* screenshots "
+                      "clicked the intended buttons")
+    if summary.get("chapters_missing"):
+        manual.append(f"chapters OCR-missed {summary['chapters_missing']}: "
+                      "confirm OCR miss vs missing/? icon in screenshots")
+    manual.append("brand main menu first look: run1-01-title.png "
+                  "(background/logo/buttons, no pink-black/misalign); "
+                  "run2/run3-01-title must also show the menu")
+    manual.append("in-world first look: run1-07-in-world.png must show "
+                  "loaded terrain + HUD, not the loading screen")
+    manual.append("quest book: run1-08-questbook-u.png + "
+                  f"run1-09-chapters.png ({EXPECTED_CHAPTER_COUNT} "
+                  "chapters expected [v7.6.0 packs, ch00-ch59], "
+                  f"prologue marker {PROLOGUE_MARKER}, ch59 裂隙那一头 / ch58 星渊群像 / "
+                  "ch57 星渊终局 entries, no ?/pink-black icons)")
+    if not checks["quest_book"]:
+        # v4.7.0 precedent: book visibly open, OCR false. Human must
+        # look; neither auto-fail the pack nor wave it through.
+        manual.append("quest_book OCR=false: MUST eyeball "
+                      "run1-08-questbook-u.png + run1-09-chapters.png "
+                      "and judge by eye (book open + "
+                      f"{PROLOGUE_MARKER} marker = manual pass, cite "
+                      "the screenshot; book closed/loading = real "
+                      "fail). OCR false alone decides nothing.")
+    manual.append("watcher: run1-13-watcher.png must show the "
+                  "守望者 entity in-world (nameplate/model, not "
+                  "pink-black/missing texture); "
+                  "run1-14-watcher-dialogue.png chat line must be a "
+                  "dialogue line, nameplate alone is not dialogue")
+    manual.append("boss: run1-16-boss.png phase 1 (model + purple "
+                  "星渊之主 bossbar near-full), run1-16b-boss-phase2.png "
+                  "phase 2 (bossbar 星渊之主 · 渊涌 ~half + starlight "
+                  "shield particle ring + announce chat), "
+                  "run1-16c-boss-phase3.png phase 3 (RED bossbar "
+                  "星渊之主 · 狂渊 low + soul-fire embers), "
+                  "run1-17-boss-cleanup.png empty after kill; "
+                  "pink-black/missing texture or chat-only = fail; "
+                  "boss entity id in summary.boss must be "
+                  "starabyss:abyss_lord")
+    if not boss.get("configured"):
+        manual.append("boss NOT configured (--boss-entity empty): "
+                      "boss_summoned/boss_phase2/boss_phase3/"
+                      "boss_cleaned_up are red by design; fill "
+                      "starabyss:abyss_lord and re-run before "
+                      "claiming Boss verified")
+    if boss.get("permission_denied_lines"):
+        manual.append("boss commands permission-denied "
+                      f"({boss.get('permission_denied_lines')} log "
+                      "lines): cheats were off -- fix Allow "
+                      "Commands / LAN path and re-run, do not waive")
+    shader = summary.get("shader_probe") or {}
+    if shader.get("attempted"):
+        manual.append("shader probe (NON-GATING, software GL): "
+                      "run1-18-shader.png + summary.shader_probe "
+                      "log evidence only prove Iris loaded/rendered "
+                      "under llvmpipe; fps and final looks need a "
+                      "real GPU, do not cite as player experience")
+    if watcher.get("permission_denied_lines"):
+        manual.append("watcher commands permission-denied "
+                      f"({watcher.get('permission_denied_lines')} log "
+                      "lines): cheats were off -- fix Allow "
+                      "Commands / LAN path and re-run, do not waive")
+    if watcher.get("click_methods") and \
+            "fallback" in watcher["click_methods"]:
+        manual.append("watcher/cheats fallback clicks used: verify "
+                      "run1-05g*/run1-13* screenshots clicked the "
+                      "intended buttons")
+    if v == "skyblock":
+        manual.append("skyblock: run1-05* world type = Skyblock AND "
+                      "run1-07 must be a floating island (normal "
+                      "terrain = wrong world, fail even if setup ok)")
+    elif v == "hardcore":
+        manual.append("hardcore: run1-05* difficulty = 困难 AND game "
+                      "mode = 生存 (never 极限); run1-07 spawn normal")
+    if summary.get("byg_refs"):
+        manual.append(f"byg refs in log {summary['byg_refs']}: tag "
+                      "missing-ref residual, must be fixed or waived "
+                      "in writing -- not a silent pass")
+    return {"pass": all(checks.values()), "checks": checks,
+            "manual_review": manual}
 
 def sh(*cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -53,6 +657,31 @@ class Driver:
            env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
     def key(self, k, wait=2):
         sh("xdotool", "key", k, env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
+    def type_text(self, text, wait=1):
+        """Type literal text (chat command). xdotool type handles the
+        ASCII command syntax; no Chinese is ever typed."""
+        sh("xdotool", "type", "--delay", "30", text,
+           env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
+    def right_click(self, wait=2):
+        """Right-click WITHOUT mousemove: in-world, mousemove rotates
+        the camera (cursor is grabbed), so aiming = crosshair centre
+        only. GUI screens use click(x,y) instead."""
+        sh("xdotool", "click", "3",
+           env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
+    def send_command(self, cmd, wait=3):
+        """Open chat with '/', type command (slash prefilled), Enter.
+        Screenshot the typed command first so a mistype is evidence,
+        not a mystery."""
+        self.key("slash", wait=2)
+        self.type_text(cmd, wait=1)
+        self.shot("run1-13a-command-typed")
+        self.key("Return", wait=wait)
+    def log_contains(self, phrase):
+        try:
+            with open(self.log_path, errors="ignore") as f:
+                return phrase in f.read()
+        except FileNotFoundError:
+            return False
     def scroll(self, n, x=300, y=360):
         for _ in range(abs(n)):
             sh("xdotool", "mousemove", str(x), str(y), "click", "5" if n > 0 else "4",
@@ -74,11 +703,13 @@ class Driver:
             for w, x, y, wd, ht in words:
                 if phrase in w:
                     return x + wd // 2, y + ht // 2
-            joined = "".join(w for w, *_ in words)
-            if phrase in joined:  # per-char OCR: locate first char
-                for w, x, y, wd, ht in words:
-                    if w and w[0] == phrase[0]:
-                        return x + wd // 2, y + ht // 2
+            # Per-char OCR: only a CONSECUTIVE run of single-char words
+            # spelling the phrase counts (clicking the first stray char
+            # anywhere on screen clicks the wrong button).
+            for i in range(len(words) - len(phrase) + 1):
+                if "".join(w for w, *_ in words[i:i + len(phrase)]) == phrase:
+                    _, x, y, wd, ht = words[i]
+                    return x + wd // 2, y + ht // 2
         return None
     def ocr_text(self, png):
         try:
@@ -127,21 +758,367 @@ class Driver:
         print(f"terrain: timeout {timeout}s", flush=True)
         return False, time.time() - t0
     def open_quest_book(self, attempts=3):
-        """Press U and OCR-confirm the quest book actually opened."""
+        """Press U ONCE and OCR-confirm; re-screenshot (never re-press:
+        U toggles, so a blind retry closes an open book -- the v4.4.0
+        Normal false-negative). Only if the screen still shows terrain
+        loading do we wait and press again."""
         for i in range(1, attempts + 1):
             self.key("u", wait=5)
-            png = self.shot("run1-08-questbook-u")
-            text = self.ocr_text(png) or ""
-            if any(p in text for p in QUESTBOOK_PHRASES):
-                print(f"quest book: OCR confirmed attempt {i}", flush=True)
-                return True
-            hit = [p for p in LOADING_PHRASES if p in text]
-            print(f"quest book: attempt {i} not confirmed "
-                  f"(loading={hit}), waiting", flush=True)
-            if hit:  # still loading: wait it out, then retry U
+            for shot_i in range(3):
+                png = self.shot("run1-08-questbook-u")
+                text = self.ocr_text(png) or ""
+                if any(p in text for p in QUESTBOOK_PHRASES):
+                    print(f"quest book: OCR confirmed attempt {i} "
+                          f"shot {shot_i}", flush=True)
+                    return True
+                hit = [p for p in LOADING_PHRASES if p in text]
+                print(f"quest book: attempt {i} shot {shot_i} not "
+                      f"confirmed (loading={hit})", flush=True)
+                if hit:
+                    break
+                self.click(640, 360, wait=3)  # hover: tooltip text for OCR
+            if hit:
                 self.wait_terrain_loaded()
             else:
-                time.sleep(15)
+                # Book may be open but OCR-blind; chapter search below is
+                # the second evidence path. Do not press U again.
+                return False
+        return False
+    def ocr_click(self, name, phrases, fallback, wait=3):
+        """Screenshot, OCR-locate a labelled button, click it.
+        Returns 'ocr' or 'fallback' so summary can flag uncalibrated clicks."""
+        png = self.shot(name)
+        pos = self.ocr_find(png, phrases)
+        if pos:
+            print("click", name, pos, "(ocr)", flush=True)
+            self.click(*pos, wait=wait); return "ocr"
+        print("click", name, fallback, "(FALLBACK, OCR miss)", phrases, flush=True)
+        self.click(*fallback, wait=wait); return "fallback"
+    def cycle_until(self, name, button_phrases, fallback, target_phrases,
+                    max_cycles, forbid_phrases=(), predicate=None):
+        """Click a cycling button until OCR shows the target state.
+        Checks before the first click (already-correct state = 0 clicks).
+        predicate(text) overrides phrase matching. Three consecutive
+        identical OCR screens = stuck (wrong screen / click not landing):
+        fail early instead of clicking blindly to the cap.
+        Returns dict(ok, cycles, click_methods, final_text_excerpt[, error])."""
+        methods, prev_norm, same_streak, text = [], None, 0, ""
+        for cycle in range(max_cycles + 1):
+            png = self.shot(f"{name}-cycle{cycle}")
+            text = self.ocr_text(png) or ""
+            reached = (predicate(text) if predicate else
+                       text_has(text, target_phrases)
+                       and not text_has(text, forbid_phrases))
+            if reached:
+                print(f"{name}: target reached after {cycle} clicks", flush=True)
+                return {"ok": True, "cycles": cycle, "click_methods": methods,
+                        "final_text_excerpt": text[:500]}
+            norm = re.sub(r"\s+", "", text)
+            same_streak = same_streak + 1 if norm and norm == prev_norm else 0
+            prev_norm = norm
+            if same_streak >= 2 and cycle >= 2:
+                print(f"{name}: screen unchanged x3, stuck", flush=True)
+                return {"ok": False, "cycles": cycle, "click_methods": methods,
+                        "error": "screen unchanged after clicks (wrong screen "
+                                 "or click not landing)",
+                        "final_text_excerpt": text[:500]}
+            if cycle == max_cycles:
+                break
+            methods.append(self.ocr_click(f"{name}-pre-click{cycle}",
+                                          button_phrases, fallback, wait=2))
+        print(f"{name}: target NOT reached in {max_cycles} clicks", flush=True)
+        return {"ok": False, "cycles": max_cycles, "click_methods": methods,
+                "error": f"target not reached in {max_cycles} clicks",
+                "final_text_excerpt": text[:500]}
+    def setup_variant_world(self, variant):
+        """On the create-world screen, set skyblock type / hard difficulty.
+        Returns setup dict with aggregated click_methods; ok=False must
+        abort world creation (wrong-world evidence is worse than none).
+        Both variants verify the sub-screen actually opened before
+        cycling, and the final state via variant_target_reached()."""
+        if variant == "normal":
+            return {"variant": variant, "ok": True, "click_methods": [],
+                    "note": "default create"}
+        if variant == "skyblock":
+            methods = []
+            opened = False
+            for attempt in range(2):  # 更多世界选项 may need a second click
+                methods.append(self.ocr_click(
+                    f"run1-05b-pre-more-options{attempt}",
+                    ["更多世界选项", "More World Options"],
+                    COORD_MORE_OPTIONS, wait=4))
+                png = self.shot(f"run1-05c-more-options{attempt}")
+                if classify_create_screen(
+                        self.ocr_text(png) or "")["world_type_visible"]:
+                    opened = True; break
+                print("skyblock: more-options screen not confirmed, "
+                      f"attempt {attempt}", flush=True)
+            if not opened:
+                return {"variant": variant, "ok": False,
+                        "click_methods": methods,
+                        "error": "more-options screen never showed 世界类型; "
+                                 "not cycling blind"}
+            res = self.cycle_until(
+                "run1-05d-world-type", ["世界类型", "World Type"],
+                COORD_WORLD_TYPE, SKY_WORLD_TYPE_PHRASES, max_cycles=12,
+                predicate=lambda t: variant_target_reached("skyblock", t))
+            methods += res["click_methods"]
+            if res["ok"]:
+                methods.append(self.ocr_click(
+                    "run1-05e-pre-done", ["完成", "返回", "确定", "Done"],
+                    COORD_DONE, wait=4))
+                png = self.shot("run1-05f-back-create")
+                back = classify_create_screen(self.ocr_text(png) or "")
+                res["back_on_create_screen"] = bool(
+                    back["more_options_visible"] or back["difficulty_visible"])
+                if not res["back_on_create_screen"]:
+                    res["ok"] = False
+                    res["error"] = ("done-click did not return to create "
+                                    "screen (see run1-05f)")
+            res.update({"variant": variant, "click_methods": methods})
+            return res
+        if variant == "hardcore":
+            # Difficulty cycles Peaceful->Easy->Normal->Hard; start Normal.
+            # Predicate requires 难度+困难+生存 and forbids 极限 in one screen.
+            res = self.cycle_until(
+                "run1-05b-difficulty", ["难度", "Difficulty"],
+                COORD_DIFFICULTY, HARD_DIFFICULTY_PHRASES, max_cycles=4,
+                forbid_phrases=VANILLA_HARDCORE_PHRASES,
+                predicate=lambda t: variant_target_reached("hardcore", t))
+            png = self.shot("run1-05c-game-mode-check")
+            state = classify_create_screen(self.ocr_text(png) or "")
+            res.update({"variant": variant, "create_screen_state": state})
+            if state["vanilla_hardcore_mode"]:
+                res["ok"] = False
+                res["error"] = ("vanilla hardcore mode (极限) detected; pack "
+                                "design is Survival+Hard")
+            elif res["ok"] and not (state["hard_difficulty"]
+                                    and state["survival_mode"]):
+                # Final screenshot disagrees with the cycle OCR: trust
+                # neither, fail with both excerpts in summary.
+                res["ok"] = False
+                res["error"] = ("final create-screen OCR does not confirm "
+                                "生存+困难 (see run1-05c)")
+            return res
+        return {"variant": variant, "ok": False, "click_methods": [],
+                "error": "unknown variant"}
+    def wait_create_screen(self, timeout=CREATE_SCREEN_TIMEOUT):
+        """Poll screenshots until the create-world screen is OCR-
+        confirmed. v4.7.0 evidence: ~20s of datapack-prep loading
+        screen between singleplayer click and create screen; blind
+        fixed-sleep clicks confirmed a default world. World-list
+        screen (existing worlds) gets its 创建新的世界 button clicked
+        (max 3). Returns (state, methods): state is 'create',
+        'generating' (integrated server already starting = world
+        auto-created with defaults, settings no longer changeable),
+        or 'unknown' on timeout. Never clicks confirm here."""
+        methods, list_clicks, t0 = [], 0, time.time()
+        while time.time() - t0 < timeout:
+            if self.proc is not None and self.proc.poll() is not None:
+                return "unknown", methods
+            if self.log_contains(INTEGRATED_SERVER_MARKER):
+                print("create-screen wait: integrated server already "
+                      "starting (auto-created world)", flush=True)
+                return "generating", methods
+            png = self.shot("run1-03-screen-poll")
+            state = classify_screen(self.ocr_text(png) or "")
+            print(f"create-screen wait: {state} at "
+                  f"{time.time() - t0:.0f}s", flush=True)
+            if state == "create":
+                return "create", methods
+            if state == "world_list" and list_clicks < 3:
+                list_clicks += 1
+                methods.append(self.ocr_click(
+                    f"run1-04-pre-create{list_clicks}",
+                    ["创建新的世界", "Create New World"],
+                    COORD_CREATE_WORLD, wait=5))
+                continue
+            if state == "title" and list_clicks == 0:
+                # Singleplayer click missed; retry once via OCR.
+                list_clicks += 1
+                methods.append(self.ocr_click(
+                    "run1-02b-pre-singleplayer-retry",
+                    ["单人游戏", "Singleplayer"],
+                    COORD_SINGLEPLAYER, wait=5))
+                continue
+            time.sleep(10)
+        return "unknown", methods
+    def enable_cheats_create_screen(self):
+        """Cycle 允许命令 to 开 on the create screen (QA world only;
+        needed for /summon watcher). Failure is recorded, not fatal:
+        LAN fallback in-world is the second path."""
+        res = self.cycle_until(
+            "run1-05g-allow-commands", ["允许命令", "Allow Commands"],
+            COORD_ALLOW_COMMANDS, [], max_cycles=2,
+            predicate=cheats_on_reached)
+        res["path"] = "create_screen" if res["ok"] else None
+        return res
+    def open_lan_cheats(self):
+        """Fallback cheats path in-world: Esc -> 对局域网开放 ->
+        允许作弊：开 -> 开始局域网世界. OCR-first, screenshots each
+        step; any failure leaves the pause menu via Esc and records
+        ok=False (watcher checks then stay red, honestly)."""
+        methods = []
+        self.key("Escape", wait=3)
+        png = self.shot("run1-13b-pause-menu")
+        if not text_has(self.ocr_text(png) or "",
+                        ["对局域网开放", "Open to LAN"]):
+            self.key("Escape", wait=2)
+            return {"ok": False, "click_methods": methods,
+                    "error": "pause menu / Open to LAN not OCR-found"}
+        methods.append(self.ocr_click(
+            "run1-13c-pre-open-lan", ["对局域网开放", "Open to LAN"],
+            COORD_OPEN_LAN, wait=4))
+        res = self.cycle_until(
+            "run1-13d-lan-cheats", ["允许作弊", "Allow Cheats"],
+            COORD_ALLOW_CHEATS, [], max_cycles=2,
+            predicate=lan_cheats_on_reached)
+        methods += res["click_methods"]
+        if not res["ok"]:
+            self.key("Escape", wait=2); self.key("Escape", wait=2)
+            return {"ok": False, "click_methods": methods,
+                    "error": "LAN 允许作弊 never showed 开"}
+        methods.append(self.ocr_click(
+            "run1-13e-pre-start-lan",
+            ["开始局域网世界", "Start LAN World"],
+            COORD_START_LAN, wait=5))
+        self.shot("run1-13f-lan-started")
+        return {"ok": True, "click_methods": methods, "path": "lan"}
+    def verify_watcher(self, cheats_ok):
+        """Summon the Watcher in front of the player, screenshot,
+        right-click for dialogue. Evidence tiers: present-marker /
+        summon-feedback in log (post-hoc classify_watcher), dialogue
+        OCR here + dialogue log lines post-hoc. If the first summon
+        yields no present marker (cheats off / mistype), try the LAN
+        cheats path once and re-summon. Bounded attempts throughout;
+        a miss is recorded, never retried blindly forever."""
+        result = {"attempts": 0, "dialogue_ocr": False,
+                  "present_marker_seen": False,
+                  "cheats_path": "create_screen" if cheats_ok else None,
+                  "click_methods": []}
+        for attempt in (1, 2):
+            result["attempts"] = attempt
+            self.send_command(WATCHER_SUMMON_CMD, wait=4)
+            self.shot("run1-13-watcher")
+            self.send_command(WATCHER_PRESENT_CMD, wait=3)
+            ok, _, _ = self.wait_log_any(
+                ["WATCHER_QA_PRESENT"], 15, "watcher present marker")
+            result["present_marker_seen"] = bool(ok)
+            self.shot("run1-13-watcher")
+            if ok:
+                break
+            if attempt == 1:
+                lan = self.open_lan_cheats()
+                result["click_methods"] += lan.get("click_methods", [])
+                result["lan_fallback"] = lan
+                if lan.get("ok"):
+                    result["cheats_path"] = "lan"
+                else:
+                    break
+        # Dialogue: right-click at crosshair centre (watcher summoned
+        # ^ ^ ^3 in front). Up to 3 clicks, OCR after each; if no
+        # dialogue, tp him closer (^ ^ ^2) and click twice more --
+        # he wanders slowly, so act promptly but bounded.
+        for i in range(3):
+            self.right_click(wait=2)
+            png = self.shot("run1-14-watcher-dialogue")
+            if text_has(self.ocr_text(png) or "",
+                        WATCHER_DIALOGUE_PHRASES):
+                result["dialogue_ocr"] = True
+                result["dialogue_clicks"] = i + 1
+                break
+        if not result["dialogue_ocr"] and result["present_marker_seen"]:
+            self.send_command(WATCHER_TP_CMD, wait=3)
+            self.shot("run1-13-watcher")
+            for i in range(2):
+                self.right_click(wait=2)
+                png = self.shot("run1-14-watcher-dialogue")
+                if text_has(self.ocr_text(png) or "",
+                            WATCHER_DIALOGUE_PHRASES):
+                    result["dialogue_ocr"] = True
+                    result["dialogue_clicks"] = 3 + i + 1
+                    result["dialogue_after_tp"] = True
+                    break
+        self.shot("run1-14-watcher-dialogue")
+        return result
+    def verify_boss(self, entity):
+        """Summon the Boss and shoot the three-phase visual sequence.
+        Creative mode + daytime first (QA world): a hostile Boss must
+        not kill the tester and replace evidence with a death screen,
+        and daylight keeps model/texture readable. Phase shots are
+        taken right after the announce line hits the log: phase 2's
+        debut shield ring only lasts 10 s, so run1-16b must land
+        inside it; phase 3 waits out any leftover shield (embers only
+        render when unshielded) before run1-16c. Unconfigured/invalid
+        entity records configured=False and takes NO screenshot, so
+        missing key shots + red checks make the deferral visible
+        instead of faking evidence."""
+        if not boss_entity_valid(entity):
+            return {"entity": entity or None, "configured": False,
+                    "attempts": 0,
+                    "error": "boss entity not configured/invalid; "
+                             "pass --boss-entity starabyss:abyss_lord"}
+        cmds = boss_commands(entity)
+        result = {"entity": entity, "configured": True, "attempts": 1,
+                  "present_marker_seen": False,
+                  "phase2_announce_seen": False,
+                  "phase3_announce_seen": False,
+                  "gone_marker_seen": False, "commands": cmds}
+        self.send_command("gamemode creative", wait=3)
+        self.send_command("time set day", wait=2)
+        self.send_command(cmds["summon"], wait=5)
+        self.shot("run1-16-boss")
+        self.send_command(cmds["present"], wait=3)
+        ok, _, _ = self.wait_log_any(["BOSS_QA_PRESENT"], 15,
+                                     "boss present marker")
+        result["present_marker_seen"] = bool(ok)
+        self.shot("run1-16-boss")
+        if ok:
+            # Phase 2: Health 350f (38-59% across variants) -> 渊涌
+            # announce + debut shield ring (10 s). Shoot fast.
+            self.send_command(cmds["phase2_health"], wait=2)
+            self.send_command(cmds["phase2_marker"], wait=2)
+            ok2, _, _ = self.wait_log_any(
+                [re.escape(p) for p in BOSS_PHASE2_PHRASES], 20,
+                "boss phase2 announce")
+            result["phase2_announce_seen"] = bool(ok2)
+            self.shot("run1-16b-boss-phase2")
+            time.sleep(3)  # second angle on the shield ring
+            self.shot("run1-16b-boss-phase2")
+            # Phase 3: Health 140f (15-24%) -> 狂渊, red bar. Wait
+            # ~8 s so the phase-2 shield (10 s from transition) has
+            # expired and soul-fire embers are what renders.
+            self.send_command(cmds["phase3_health"], wait=2)
+            self.send_command(cmds["phase3_marker"], wait=2)
+            ok3, _, _ = self.wait_log_any(
+                [re.escape(p) for p in BOSS_PHASE3_PHRASES], 20,
+                "boss phase3 announce")
+            result["phase3_announce_seen"] = bool(ok3)
+            self.shot("run1-16c-boss-phase3")
+            time.sleep(8)
+            self.shot("run1-16c-boss-phase3")
+        self.send_command(cmds["kill"], wait=3)
+        self.send_command(cmds["kill_minions"], wait=2)
+        self.send_command(cmds["kill_minions2"], wait=2)
+        self.send_command(cmds["gone"], wait=3)
+        ok, _, _ = self.wait_log_any(["BOSS_QA_GONE"], 15,
+                                     "boss gone marker")
+        result["gone_marker_seen"] = bool(ok)
+        self.shot("run1-17-boss-cleanup")
+        return result
+    def find_and_open_chapter(self, name, idx):
+        """Scroll-search the chapter list (down, then up) for one chapter.
+        Returns True if OCR found and clicked it; screenshots either way."""
+        for direction, scrolls in ((6, 4), (-6, 8)):
+            for attempt in range(scrolls):
+                png = self.shot(f"run1-10-list-{idx}-{direction}-{attempt}")
+                pos = self.ocr_find(png, [name])
+                if pos:
+                    self.click(*pos, wait=4)
+                    self.shot(f"run1-11-chapter-{name}")
+                    return True
+                self.scroll(direction)
+        self.shot(f"run1-11-chapter-MISSING-{name}")
         return False
     def click_coord(self, name, pos, wait=3):
         """Screenshot the stage, then click fixed calibrated coordinates."""
@@ -233,10 +1210,78 @@ def main():
     ap.add_argument("--menu-timeout", type=int, default=MENU_TIMEOUT)
     ap.add_argument("--world-timeout", type=int, default=WORLD_TIMEOUT)
     ap.add_argument("--terrain-timeout", type=int, default=TERRAIN_TIMEOUT)
+    ap.add_argument("--pack-sha256", default=None,
+                    help="pack sha256 verified by workflow; recorded "
+                         "in summary so evidence binds to the pack")
+    ap.add_argument("--pack-format", choices=["mrpack", "cf"],
+                    default="mrpack",
+                    help="which install path this run proves "
+                         "(mrpack or CF zip); recorded as "
+                         "summary pack_format and gated")
+    ap.add_argument("--variant", choices=["normal", "skyblock", "hardcore"],
+                    default="normal",
+                    help="skyblock: cycle world type to Skyblock; "
+                         "hardcore: difficulty Hard, mode stays Survival")
+    ap.add_argument("--boss-entity", default=BOSS_ENTITY_DEFAULT,
+                    help="Boss entity id (default "
+                         "starabyss:abyss_lord); empty = boss "
+                         "checks stay red")
+    ap.add_argument("--shader-probe", action="store_true",
+                    help="record non-gating Iris shader probe "
+                         "evidence (run1-18-shader + log classify); "
+                         "shaders must be enabled pre-launch via "
+                         "config/iris.properties, see RUNBOOK")
+    ap.add_argument("--self-check", action="store_true",
+                    help="dry-run: print config, launch nothing, exit 0")
     a = ap.parse_args()
+    if a.self_check:
+        print(json.dumps({
+            "variant": a.variant, "pack_format": a.pack_format,
+            "cold_starts": a.cold_starts,
+            "prologue_marker": PROLOGUE_MARKER,
+            "expected_chapter_count": EXPECTED_CHAPTER_COUNT,
+            "chapters": VARIANT_CHAPTERS[a.variant],
+            "questbook_phrases": QUESTBOOK_PHRASES,
+            "key_shots": KEY_SHOTS,
+            "watcher": {"entity": WATCHER_ENTITY,
+                        "summon_cmd": WATCHER_SUMMON_CMD,
+                        "present_cmd": WATCHER_PRESENT_CMD,
+                        "dialogue_phrases": WATCHER_DIALOGUE_PHRASES,
+                        "classifier_probe": classify_watcher(
+                            "[CHAT] WATCHER_QA_PRESENT\n"
+                            "[CHAT] 守望者：你来了。裂隙边上的风")},
+            "boss": {"entity": a.boss_entity or None,
+                     "configured": boss_entity_valid(a.boss_entity),
+                     "commands": boss_commands(a.boss_entity)
+                     if boss_entity_valid(a.boss_entity) else None,
+                     "classifier_probe": classify_boss(
+                         "[CHAT] BOSS_QA_PRESENT\n"
+                         "[CHAT] 星渊之主：有点意思。渊水，要涨了。\n"
+                         "[CHAT] 星渊之主：够了！狂渊——把这一切都吞回去！\n"
+                         "[CHAT] BOSS_QA_GONE",
+                         a.boss_entity)},
+            "shader_probe": {"attempted": a.shader_probe,
+                             "gating": False,
+                             "pack_hint": SHADER_PROBE_PACK_HINT,
+                             "iris_properties_probe":
+                                 iris_properties_text(
+                                     "ComplementaryReimagined_r5.zip")},
+            "create_screen_timeout": CREATE_SCREEN_TIMEOUT,
+            "invalid_classifier_probe": classify_invalid(
+                "Tried to load invalid item: 'Item must not be "
+                "minecraft:air'\nCouldn't load tag "
+                "idas:has_structure/byg_redwood_biomes as it is "
+                "missing following references:\n\tbyg:redwood_thicket"),
+        }, ensure_ascii=False, indent=1))
+        return
     work, shots = os.path.abspath(a.work), os.path.abspath(a.shots)
     d = Driver(work, shots)
-    summary = {"cold_starts": [], "world_entered": False, "quest_book": False}
+    summary = {"cold_starts": [], "world_entered": False, "quest_book": False,
+               "variant": a.variant, "variant_setup": None,
+               "pack_format": a.pack_format,
+               "pack_sha256": a.pack_sha256,
+               "expected_cold_starts": a.cold_starts,
+               "chapters_found": [], "chapters_missing": []}
     for run in range(1, a.cold_starts + 1):
         d.proc, d.log_path = launch(work, run)
         ok_menu, marker, menu_s = d.wait_log_any(
@@ -245,32 +1290,128 @@ def main():
         entry = {"run": run, "menu": ok_menu, "menu_marker": marker,
                  "menu_seconds": round(menu_s)}
         if run == 1 and ok_menu:
-            d.click_coord("run1-02-pre-singleplayer", COORD_SINGLEPLAYER, wait=5)
-            d.shot("run1-03-world-list")
-            d.click_coord("run1-04-pre-create", COORD_CREATE_WORLD, wait=5)
-            d.shot("run1-05-create-default")
-            d.click_coord("run1-06-pre-confirm", COORD_CREATE_WORLD, wait=5)
-            ok_world, _, world_s = d.wait_log_any(
-                WORLD_MARKERS, a.world_timeout, "world entry")
-            summary["world_entered"] = ok_world
-            summary["world_seconds"] = round(world_s)
-            if ok_world:
-                ok_terrain, terrain_s = d.wait_terrain_loaded(a.terrain_timeout)
-                summary["terrain_loaded"] = ok_terrain
-                summary["terrain_seconds"] = round(terrain_s)
-            d.shot("run1-07-in-world")
-            if summary["world_entered"]:
-                summary["quest_book"] = d.open_quest_book()
-                d.click(90, 360, wait=3)  # expand chapter list (left arrow)
-                d.shot("run1-09-chapters")
-                for i, name in enumerate(["铁魔法", "沉浸日常", "机械动力", "玄幻修仙", "战斗与枪械", "青木灵植", "血契献祭", "星铸锻造", "御龙血脉"]):
-                    png = d.shot(f"run1-10-list-{i}")
-                    pos = d.ocr_find(png, [name])
-                    if pos:
-                        d.click(*pos, wait=4); d.shot(f"run1-11-chapter-{name}")
+            # OCR-locate 单人游戏 (fallback = recalibrated centre).
+            nav_methods = [d.ocr_click(
+                "run1-02-pre-singleplayer", ["单人游戏", "Singleplayer"],
+                COORD_SINGLEPLAYER, wait=5)]
+            # WAIT for the create screen (datapack prep ~20s+); the
+            # v4.7 blind clicks confirmed a default world instead.
+            screen_state, wait_methods = d.wait_create_screen()
+            nav_methods += wait_methods
+            summary["create_screen_state"] = screen_state
+            cheats = {"ok": False, "click_methods": [], "path": None}
+            proceed = False
+            if screen_state == "create":
+                d.shot("run1-05-create-default")
+                summary["variant_setup"] = d.setup_variant_world(a.variant)
+                print("variant_setup", summary["variant_setup"], flush=True)
+                if summary["variant_setup"].get("ok"):
+                    cheats = d.enable_cheats_create_screen()
+                    print("cheats", cheats, flush=True)
+                    # Final re-verify on the confirm screen itself:
+                    # variant predicate must still hold (skyblock
+                    # returns from more-options; hardcore/cheats
+                    # toggles must not have disturbed it).
+                    png = d.shot("run1-06-pre-confirm")
+                    final_text = d.ocr_text(png) or ""
+                    final_ok = variant_target_reached(a.variant,
+                                                      final_text)
+                    summary["variant_setup"]["final_screen_ok"] = final_ok
+                    summary["variant_setup"]["final_text_excerpt"] = \
+                        final_text[:500]
+                    if final_ok:
+                        proceed = True
+                        nav_methods.append(d.ocr_click(
+                            "run1-06b-pre-confirm-click",
+                            ["创建新的世界", "Create New World"],
+                            COORD_CREATE_WORLD, wait=5))
                     else:
-                        d.scroll(6); d.shot(f"run1-11-list-scroll-{i}")
-                d.shot("run1-12-final")
+                        summary["variant_setup"]["ok"] = False
+                        summary["variant_setup"]["error"] = (
+                            "final confirm-screen OCR does not "
+                            "re-confirm variant state (see run1-06)")
+                if not proceed:
+                    # Do NOT create the wrong world. Cold starts 2..n
+                    # still run (menu evidence); exit will be 1.
+                    summary["error"] = (
+                        "variant_setup failed, world creation aborted: "
+                        + str(summary["variant_setup"].get("error")))
+                    print(summary["error"], flush=True)
+                    d.shot("run1-06-setup-failed-abort")
+            elif screen_state == "generating":
+                # World auto-created with defaults before settings
+                # could be applied. Collect evidence anyway, but
+                # skyblock/hardcore setup is honestly NOT ok (wrong
+                # world type/difficulty unless the pack presets it,
+                # which run1-07 must then prove visually).
+                proceed = True
+                summary["variant_setup"] = {
+                    "variant": a.variant,
+                    "ok": a.variant == "normal",
+                    "click_methods": [],
+                    "error": None if a.variant == "normal" else
+                        "world auto-created with default settings; "
+                        "variant settings never applied",
+                    "auto_created": True}
+                print("variant_setup", summary["variant_setup"],
+                      flush=True)
+            else:
+                summary["variant_setup"] = {
+                    "variant": a.variant, "ok": False,
+                    "click_methods": [],
+                    "error": "create screen never OCR-confirmed "
+                             f"({screen_state}); not clicking blind"}
+                summary["error"] = summary["variant_setup"]["error"]
+                print(summary["error"], flush=True)
+                d.shot("run1-06-setup-failed-abort")
+            summary["nav_click_methods"] = nav_methods
+            summary["cheats_setup"] = cheats
+            if proceed:
+                ok_world, _, world_s = d.wait_log_any(
+                    WORLD_MARKERS, a.world_timeout, "world entry")
+                summary["world_entered"] = ok_world
+                summary["world_seconds"] = round(world_s)
+                if ok_world:
+                    ok_terrain, terrain_s = d.wait_terrain_loaded(a.terrain_timeout)
+                    summary["terrain_loaded"] = ok_terrain
+                    summary["terrain_seconds"] = round(terrain_s)
+                d.shot("run1-07-in-world")
+                if summary["world_entered"]:
+                    summary["quest_book"] = d.open_quest_book()
+                    d.click(90, 360, wait=3)  # expand chapter list (left arrow)
+                    d.shot("run1-09-chapters")
+                    for i, name in enumerate(VARIANT_CHAPTERS[a.variant]):
+                        # 四线新章 + variant chapters; scroll-search, record miss
+                        found = d.find_and_open_chapter(name, i)
+                        summary["chapters_found" if found else "chapters_missing"].append(name)
+                    if summary["chapters_found"] and not summary["quest_book"]:
+                        # Chapter list OCR-clicked => book was open even
+                        # if the U-shot OCR missed (v4.4.0 Normal case).
+                        summary["quest_book"] = True
+                        summary["quest_book_evidence"] = "chapter_ocr"
+                    elif summary["quest_book"]:
+                        summary["quest_book_evidence"] = "u_shot_ocr"
+                    d.shot("run1-12-final")
+                    # Close the book before chat commands (Esc; U
+                    # would toggle, Esc is unambiguous close here).
+                    d.key("Escape", wait=3)
+                    d.shot("run1-12b-book-closed")
+                    summary["watcher"] = d.verify_watcher(
+                        bool(cheats.get("ok")))
+                    print("watcher", summary["watcher"], flush=True)
+                    summary["boss"] = d.verify_boss(a.boss_entity)
+                    print("boss", summary["boss"], flush=True)
+                    summary["shader_probe"] = {
+                        "attempted": bool(a.shader_probe),
+                        "gating": False}
+                    if a.shader_probe:
+                        # Shaders (if any) were enabled pre-launch
+                        # via iris.properties; this shot + post-hoc
+                        # log classify are the whole probe. Long
+                        # wait: software-GL shader frames are slow.
+                        time.sleep(10)
+                        d.shot("run1-18-shader")
+                    d.shot("run1-15-final")
         entry["exit_code"] = None
         if d.proc.poll() is None:
             d.proc.terminate()
@@ -286,11 +1427,62 @@ def main():
     for run in range(1, a.cold_starts + 1):
         p = os.path.join(work, f"client-run{run}.log")
         if os.path.exists(p): logs += open(p, errors="ignore").read()
-    summary["invalid_item_lines"] = logs.count("invalid item")
+    summary.update(classify_invalid(logs))
+    summary["game_crashed_log"] = "Game crashed!" in logs
+    summary["screenshots"] = screenshot_inventory(shots, a.cold_starts)
+    summary["fatal_lines"] = len(re.findall(r"/FATAL\]", logs))
+    crash_dir = os.path.join(work, "instance", "crash-reports")
+    summary["crash_reports"] = (sorted(os.listdir(crash_dir))
+                                if os.path.isdir(crash_dir) else [])
     summary["mca_config_rejected"] = "MCA could not use" in logs
+    # Variant kit/profile evidence from log + chat tell lines
+    summary["sky_kit_log"] = "空岛起步包" in logs
+    summary["hardcore_kit_log"] = "硬核版开局礼包" in logs
+    summary["profile_hardcore_log"] = "profile=hardcore" in logs
+    # Hints only (log wording unconfirmed for these packs; screenshots and
+    # variant_setup remain the primary evidence):
+    summary["skyblock_log_hint"] = bool(re.search(r"skyblock", logs, re.I))
+    # Watcher log evidence merged into the in-world result dict;
+    # verdict reads present_marker_log/summon_feedback_log/
+    # dialogue_log_lines/dialogue_ocr from summary["watcher"].
+    watcher_log = classify_watcher(logs)
+    watcher = summary.get("watcher") or {}
+    watcher.update({
+        "present_marker_log": watcher_log["watcher_present_marker_log"],
+        "summon_feedback_log":
+            watcher_log["watcher_summon_feedback_log"],
+        "dialogue_log_lines": watcher_log["watcher_dialogue_log_lines"],
+        "dialogue_excerpts": watcher_log["watcher_dialogue_excerpts"],
+        "permission_denied_lines":
+            watcher_log["watcher_permission_denied_lines"],
+        "permission_excerpts":
+            watcher_log["watcher_permission_excerpts"]})
+    summary["watcher"] = watcher
+    boss_log = classify_boss(logs, a.boss_entity)
+    boss = summary.get("boss") or {"entity": a.boss_entity or None,
+                                   "configured":
+                                       boss_entity_valid(a.boss_entity)}
+    boss.update({
+        "present_marker_log": boss_log["boss_present_marker_log"],
+        "gone_marker_log": boss_log["boss_gone_marker_log"],
+        "phase2_log": boss_log["boss_phase2_log"],
+        "phase3_log": boss_log["boss_phase3_log"],
+        "phase_excerpts": boss_log["boss_phase_excerpts"],
+        "summon_feedback_log": boss_log["boss_summon_feedback_log"],
+        "permission_denied_lines":
+            boss_log["boss_permission_denied_lines"],
+        "permission_excerpts": boss_log["boss_permission_excerpts"]})
+    summary["boss"] = boss
+    shader = summary.get("shader_probe") or {"attempted": False,
+                                             "gating": False}
+    if shader.get("attempted"):
+        shader.update(classify_shader_log(logs))
+    summary["shader_probe"] = shader
+    summary["verdict"] = compute_verdict(summary)
     json.dump(summary, open(os.path.join(shots, "summary.json"), "w"), ensure_ascii=False, indent=1)
     print(json.dumps(summary, ensure_ascii=False), flush=True)
-    sys.exit(0 if summary["world_entered"] and summary["quest_book"] else 1)
+    setup_ok = bool(summary["variant_setup"] and summary["variant_setup"].get("ok"))
+    sys.exit(0 if summary["world_entered"] and summary["quest_book"] and setup_ok else 1)
 
 if __name__ == "__main__":
     main()
