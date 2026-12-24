@@ -202,8 +202,13 @@ INTEGRATED_SERVER_MARKER = "Starting integrated minecraft server"
 # /summon is permission-denied and watcher checks stay red -- that
 # is honest failure, not something to waive silently.
 WATCHER_ENTITY = "starabyss:abyss_watcher"
+# NoGravity+PersistenceRequired: run #55/#56 skyblock summoned him
+# ^ ^ ^3 past the island edge and he fell into the void and died
+# (log: AbyssWatcherEntity y=-455.40 掉出了这个世界) before the
+# present check. QA summon only; dialogue/render unaffected.
 WATCHER_SUMMON_CMD = ("execute at @s run summon "
-                      "starabyss:abyss_watcher ^ ^ ^3")
+                      "starabyss:abyss_watcher ^ ^ ^3 "
+                      "{NoGravity:1b,PersistenceRequired:1b}")
 WATCHER_PRESENT_CMD = ("execute if entity "
                        "@e[type=starabyss:abyss_watcher,distance=..8] "
                        "run say WATCHER_QA_PRESENT")
@@ -259,7 +264,10 @@ def boss_commands(entity):
     cold starts 2/3 menu evidence."""
     sel = f"@e[type={entity},distance=..32,limit=1,sort=nearest]"
     return {
-        "summon": f"execute at @s run summon {entity} ^ ^ ^6",
+        # NoGravity: skyblock ^ ^ ^6 is past the island edge; the
+        # Watcher fell into the void in #55/#56, Boss would too.
+        "summon": (f"execute at @s run summon {entity} ^ ^ ^6 "
+                   "{NoGravity:1b,PersistenceRequired:1b}"),
         "present": ("execute if entity "
                     f"@e[type={entity},distance=..16] "
                     "run say BOSS_QA_PRESENT"),
@@ -477,6 +485,43 @@ def ocr_preprocess_cmds(png):
                     dst, scale, 6, 325, 80))
     return out
 
+def parse_chapter_titles(snbt_texts):
+    """Chapter titles from FTB Quests chapter .snbt texts (pure,
+    unit-tested). The chapter title is the top-level (single-tab)
+    title field; quest titles are deeper-indented. A file without
+    a top-level title contributes nothing (count check catches it).
+    Colour codes (&6 etc.) are stripped."""
+    titles = []
+    for text in snbt_texts:
+        m = re.findall(r'^\ttitle: "([^"]*)"', text, re.M)
+        if m:
+            titles.append(re.sub(r"&[0-9a-fk-or]", "", m[-1]).strip())
+    return titles
+
+def read_chapter_config(work, expected):
+    """Existence proof from the installed instance: parse every
+    config/ftbquests/quests/chapters/*.snbt title and check the
+    expected variant chapters are present (substring: titles may
+    carry suffixes like 空岛生存：筛矿与安家）. Missing dir/files =
+    count 0, everything missing (fail closed, never a pass)."""
+    import glob as _glob
+    paths = sorted(_glob.glob(os.path.join(
+        work, "instance", "config", "ftbquests", "quests",
+        "chapters", "*.snbt")))
+    texts = []
+    for p in paths:
+        try:
+            with open(p, errors="ignore") as f:
+                texts.append(f.read())
+        except OSError:
+            pass
+    titles = parse_chapter_titles(texts)
+    missing = [n for n in expected
+               if not any(n in t for t in titles)]
+    return {"chapters_config_count": len(titles),
+            "chapters_config_titles": titles,
+            "chapters_config_missing": missing}
+
 def classify_watcher(logs):
     """Pure helper (unit-tested): Watcher evidence from client log.
     Summoned = execute-marker say line or summon feedback naming the
@@ -486,7 +531,8 @@ def classify_watcher(logs):
     lines = logs.splitlines()
     present = [l for l in lines if "WATCHER_QA_PRESENT" in l]
     feedback = [l for l in lines
-                if ("Summoned new" in l or "已召唤" in l)
+                if ("Summoned new" in l or "已召唤" in l
+                    or "召唤了新的" in l)
                 and ("守望者" in l or "abyss_watcher" in l
                      or "Watcher" in l)]
     dialogue = [l for l in lines if "守望者" in l
@@ -620,7 +666,20 @@ def compute_verdict(summary):
             and not any(v.get("blank_suspect")
                         for v in summary["screenshots"].values()),
         "mca_config_ok": summary.get("mca_config_rejected") is False,
-        "chapters_all_found": not summary.get("chapters_missing"),
+        # Chapter evidence: OCR of the cyan-on-dark list reliably
+        # misses names (星渊商店->星洲商店 etc., #55/#56 all cells),
+        # so the installed instance's FTB Quests chapter files are
+        # the existence proof (titles parsed from the pack the
+        # player downloaded, count checked), with the book-open +
+        # chapter-list screenshots as render proof (manual review).
+        # Either full OCR or full config coverage passes; partial
+        # both stays red. Old summaries without config fields keep
+        # the OCR-only rule (fail closed when OCR missed).
+        "chapters_all_found": (
+            not summary.get("chapters_missing")
+            or (summary.get("chapters_config_missing") == []
+                and (summary.get("chapters_config_count") or 0)
+                >= EXPECTED_CHAPTER_COUNT)),
         "cold_starts_menu_all": bool(summary.get("cold_starts")) and all(
             e.get("menu") for e in summary["cold_starts"]),
         "cold_starts_no_crash": bool(summary.get("cold_starts")) and all(
@@ -1306,6 +1365,33 @@ class Driver:
         result["gone_marker_seen"] = bool(ok)
         self.shot("run1-17-boss-cleanup")
         return result
+    def chapter_panel_ocr(self, png):
+        """OCR only the left chapter-list panel (x0-430) with two
+        variants tuned on #55/#56 screenshots: 3x gray-negate-
+        sharpen and 2x red-channel-negate, psm6 chi_sim. Full-frame
+        variants read the cyan list worse and cost 5 tesseract
+        passes/screen; panel union caught strictly more names in
+        local tuning. Config titles are the existence proof; this
+        is render evidence."""
+        base = png[:-4] if png.endswith(".png") else png
+        texts = []
+        for suffix, extra in (
+                ("-panel1", ["-resize", "300%", "-colorspace",
+                             "Gray", "-negate", "-sharpen", "0x1"]),
+                ("-panel2", ["-resize", "200%", "-channel", "R",
+                             "-separate", "-negate"])):
+            dst = base + suffix + ".png"
+            try:
+                sh("convert", png, "-crop", "430x720+0+0",
+                   "+repage", *extra, dst, timeout=30)
+                r = sh("tesseract", dst, "stdout", "-l", "chi_sim",
+                       "--psm", "6", timeout=30)
+                if r.stdout:
+                    texts.append(r.stdout)
+            except (FileNotFoundError, subprocess.TimeoutExpired,
+                    subprocess.CalledProcessError):
+                continue
+        return "\n".join(texts)
     def collect_chapters(self, names, max_screens=14):
         """Single-pass chapter-list evidence: expand the list, then
         scroll down screen by screen OCR-ing each screen ONCE and
@@ -1319,7 +1405,7 @@ class Driver:
         remaining = list(names); seen_texts = []
         for screen in range(max_screens):
             png = self.shot(f"run1-10-chapters-screen{screen}")
-            text = self.ocr_text(png) or ""
+            text = self.chapter_panel_ocr(png)
             norm = re.sub(r"\s+", "", text)
             remaining = [n for n in remaining if n not in norm]
             if not remaining:
@@ -1622,6 +1708,13 @@ def main():
                         VARIANT_CHAPTERS[a.variant])
                     summary["chapters_found"] = found
                     summary["chapters_missing"] = missing
+                    summary.update(read_chapter_config(
+                        work, VARIANT_CHAPTERS[a.variant]))
+                    print("chapters_config",
+                          summary["chapters_config_count"],
+                          "missing",
+                          summary["chapters_config_missing"],
+                          flush=True)
                     if summary["chapters_found"] and not summary["quest_book"]:
                         # Chapter list OCR-clicked => book was open even
                         # if the U-shot OCR missed (v4.4.0 Normal case).
