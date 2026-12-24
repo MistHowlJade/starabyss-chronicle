@@ -120,7 +120,16 @@ QUESTBOOK_PHRASES = ["坠星序章", "序章", "任务书", "主线", "本章总
 # spans y~276-319, so centre y=298; the old 320 sat on/below the
 # bottom edge. OCR-locate the label first, this is only fallback.
 COORD_SINGLEPLAYER = (640, 298)
-COORD_CREATE_WORLD = (400, 685)
+# Calibrated from run #50/#51 create-screen screenshots (2026-12-24,
+# 1280x720): the 1.21.1 create screen is TABBED （游戏/世界/更多 across
+# the top), NOT the old vanilla layout with a 更多世界选项 button.
+# 游戏 tab: 世界名称 field, then 游戏模式/难度/允许命令 full-width grey
+# buttons centred x=640 at y=258/341/424; 创建新的世界 centre (370,680).
+# Tabs: 游戏 centre ~(260,40), 世界 ~(640,40), 更多 ~(1010,40).
+COORD_CREATE_WORLD = (370, 680)
+COORD_GAME_TAB = (260, 40)
+COORD_WORLD_TAB = (640, 40)
+COORD_MORE_TAB = (1010, 40)
 # --- v4.3 line D: variant world setup (skyblock / hardcore) ---
 # Static audit (v430-work/test/AUDIT-v430-lineD.md): neither pack presets
 # its world settings. Skyblock ships SkyblockBuilder+DefaultWorldType but
@@ -156,15 +165,20 @@ SKY_WORLD_TYPE_PHRASES = ["Skyblock", "skyblock", "空岛"]
 HARD_DIFFICULTY_PHRASES = ["困难", "Hard"]
 SURVIVAL_PHRASES = ["生存", "Survival"]
 VANILLA_HARDCORE_PHRASES = ["极限", "Hardcore"]
-# Fallback click points (uncalibrated estimate, OCR preferred):
-COORD_GAME_MODE = (415, 300)
-COORD_DIFFICULTY = (865, 300)
-COORD_MORE_OPTIONS = (640, 470)
-COORD_WORLD_TYPE = (640, 300)
-COORD_DONE = (640, 685)
-# Allow Commands toggle sits on the create screen beside 更多世界选项
-# (vanilla 1.21.1 layout estimate, OCR preferred, fallback flagged):
-COORD_ALLOW_COMMANDS = (415, 380)
+# 游戏-tab button centres calibrated from run #50/#51 screenshots
+# (see COORD_CREATE_WORLD note); OCR-locate first, these are the
+# fallback and are flagged as fallback in summary when used.
+COORD_GAME_MODE = (640, 258)
+COORD_DIFFICULTY = (640, 341)
+COORD_ALLOW_COMMANDS = (640, 424)
+# 世界-tab 世界类型 row is NOT yet screenshot-calibrated (no run has
+# reached that tab: #51 clicked the old 更多世界选项 estimate (640,470),
+# empty panorama below the buttons, and stayed on 游戏）. OCR-locate
+# 世界类型 first; this fallback is a first-button-row guess and the
+# cycle predicate + stuck detection fail closed if it misses.
+COORD_WORLD_TYPE = (640, 258)
+COORD_MORE_OPTIONS = COORD_WORLD_TAB  # legacy name; tabbed UI now
+COORD_DONE = COORD_GAME_TAB
 # Pause-menu / LAN-screen fallbacks (uncalibrated estimates, OCR first):
 COORD_OPEN_LAN = (640, 470)
 COORD_ALLOW_CHEATS = (640, 360)
@@ -330,7 +344,8 @@ def variant_target_reached(variant, text):
     hardcore (vanilla hardcore breaks the pack death design)."""
     t = _norm(text)
     if variant == "skyblock":
-        return bool(re.search(r"世界类型[:：](Skyblock|空岛)", t, re.I)
+        return bool(re.search(r"世界类[型形][：:](Skyblock|空岛)", t, re.I)
+                    or re.search(r"类型[：:]Skyblock", t, re.I)
                     or re.search(r"WorldType[:：]Skyblock", t, re.I))
     if variant == "hardcore":
         return bool(re.search(r"难度[:：]困难", t)
@@ -342,7 +357,9 @@ def cheats_on_reached(text):
     """Pure predicate: Allow Commands toggle shows ON. Value must
     follow the label (开 elsewhere on screen proves nothing)."""
     t = _norm(text)
-    return bool(re.search(r"允许命令[:：]开", t)
+    # 允 is OCR-misread as 多/介/人 on the grey button (run #50/#51
+    # tuning); the value must still sit right after 命令.
+    return bool(re.search(r"[允多介人]许命令[:：]开", t)
                 or re.search(r"AllowCommands[:：]ON", t, re.I))
 
 def lan_cheats_on_reached(text):
@@ -350,6 +367,23 @@ def lan_cheats_on_reached(text):
     t = _norm(text)
     return bool(re.search(r"允许作弊[:：]开", t)
                 or re.search(r"AllowCheats[:：]ON", t, re.I))
+
+def final_screen_ok(variant, text):
+    """Pure predicate (unit-tested): confirm-screen re-verification
+    right before clicking 创建新的世界. Hardcore must still show
+    难度：困难+游戏模式：生存 on the 游戏 tab. Skyblock's 世界类型 lives
+    on the 世界 tab, so the 游戏-tab confirm screen cannot re-show it:
+    setup_variant_world already OCR-verified 世界类型：Skyblock there and
+    the return to 游戏； here we only require still being on the create
+    screen (not title/world-list/loading). Normal likewise. A title
+    or world-list screen fails for every variant."""
+    if variant == "hardcore":
+        return variant_target_reached("hardcore", text)
+    if classify_screen(text) == "create":
+        return True
+    t = _norm(text)
+    return any(p in t for p in ("世界名称", "游戏模式", "难度",
+                                "WorldName", "GameMode", "Difficulty"))
 
 def classify_screen(text):
     """Pure helper (unit-tested): which screen does OCR text show?
@@ -385,19 +419,37 @@ def classify_screen(text):
 
 def ocr_preprocess_cmds(png):
     """ImageMagick variants for tesseract (pure, unit-tested).
-    Run #47 evidence: the create screen WAS reached (screenshot
-    shows 世界名称/游戏模式：生存/难度：普通） but raw tesseract read
-    none of it -- white text on grey buttons over a blurred bright
-    panorama. Tesseract wants dark-on-light at larger size, so OCR
-    also runs on 2x-upscaled grayscale and inverted copies.
-    Returns [(cmd, out_path, scale), ...]; scale maps OCR coords
-    back to screenshot coords."""
+    Returns [(cmd, out_path, scale, psm, offset_x, offset_y), ...];
+    scale/offset map OCR coords back to screenshot coords, psm is
+    the tesseract --psm for that variant (None = default).
+
+    Run #47/#50/#51 evidence: white Chinese text on grey buttons
+    over a blurred panorama is unread by raw/gray/inverted OCR
+    (create screen reached, OCR garbage, five cells stuck unknown).
+    Local tuning on the real #50/#51 screenshots (2026-12-24):
+    threshold-55% + negate isolates the white glyphs; full-frame
+    2x psm11 reads 游戏模式：生存/难度：普通 in all six cells, and a
+    centre-column crop (the button column x325-955) at 2x/3x psm6
+    reads 允许命令：关 etc. in most. Variants are concatenated by
+    ocr_text, so each only has to catch part of the screen."""
     base = png[:-4] if png.endswith(".png") else png
     out = []
     for suffix, extra in (("-ocr-gray", []), ("-ocr-inv", ["-negate"])):
         dst = base + suffix + ".png"
         out.append((["convert", png, "-resize", "200%",
-                     "-colorspace", "Gray"] + extra + [dst], dst, 2))
+                     "-colorspace", "Gray"] + extra + [dst],
+                    dst, 2, None, 0, 0))
+    dst = base + "-ocr-thr.png"
+    out.append((["convert", png, "-resize", "200%", "-colorspace",
+                 "Gray", "-threshold", "55%", "-negate", dst],
+                dst, 2, 11, 0, 0))
+    for suffix, pct, scale in (("-ocr-col", "200%", 2),
+                               ("-ocr-col3", "300%", 3)):
+        dst = base + suffix + ".png"
+        out.append((["convert", png, "-crop", "630x380+325+80",
+                     "+repage", "-resize", pct, "-colorspace",
+                     "Gray", "-threshold", "55%", "-negate", dst],
+                    dst, scale, 6, 325, 80))
     return out
 
 def classify_watcher(logs):
@@ -714,13 +766,14 @@ class Driver:
                env={**os.environ, "DISPLAY": ":99"}); time.sleep(0.3)
         time.sleep(1)
     def _ocr_variants(self, png):
-        """[(path, scale)]: original + preprocessed copies if
-        ImageMagick convert is available (workflow installs it)."""
-        variants = [(png, 1)]
-        for cmd, dst, scale in ocr_preprocess_cmds(png):
+        """[(path, scale, psm, ox, oy)]: original + preprocessed
+        copies if ImageMagick convert is available (workflow
+        installs it)."""
+        variants = [(png, 1, None, 0, 0)]
+        for cmd, dst, scale, psm, ox, oy in ocr_preprocess_cmds(png):
             try:
                 sh(*cmd, timeout=30)
-                variants.append((dst, scale))
+                variants.append((dst, scale, psm, ox, oy))
             except (FileNotFoundError, subprocess.TimeoutExpired,
                     subprocess.CalledProcessError):
                 pass
@@ -728,17 +781,21 @@ class Driver:
     def ocr_find(self, png, phrases):
         """Return (x,y) center of first phrase found via tesseract TSV, else None."""
         words = []
-        for path, scale in self._ocr_variants(png):
+        for path, scale, psm, ox, oy in self._ocr_variants(png):
+            args = ["tesseract", path, "stdout", "-l", "chi_sim+eng"]
+            if psm is not None:
+                args += ["--psm", str(psm)]
+            args.append("tsv")
             try:
-                r = sh("tesseract", path, "stdout", "-l",
-                       "chi_sim+eng", "tsv", timeout=30)
+                r = sh(*args, timeout=30)
             except (FileNotFoundError, subprocess.TimeoutExpired):
                 continue
             for line in r.stdout.splitlines()[1:]:
                 f = line.split("\t")
                 if len(f) == 12 and f[11].strip():
-                    words.append((f[11].strip(), int(f[6]) // scale,
-                                  int(f[7]) // scale,
+                    words.append((f[11].strip(),
+                                  int(f[6]) // scale + ox,
+                                  int(f[7]) // scale + oy,
                                   int(f[8]) // scale,
                                   int(f[9]) // scale))
         for phrase in phrases:
@@ -755,10 +812,12 @@ class Driver:
         return None
     def ocr_text(self, png):
         texts, ran = [], False
-        for path, _scale in self._ocr_variants(png):
+        for path, _scale, psm, _ox, _oy in self._ocr_variants(png):
+            args = ["tesseract", path, "stdout", "-l", "chi_sim+eng"]
+            if psm is not None:
+                args += ["--psm", str(psm)]
             try:
-                r = sh("tesseract", path, "stdout", "-l",
-                       "chi_sim+eng", timeout=30)
+                r = sh(*args, timeout=30)
                 ran = True
                 if r.stdout:
                     texts.append(r.stdout)
@@ -888,23 +947,27 @@ class Driver:
             return {"variant": variant, "ok": True, "click_methods": [],
                     "note": "default create"}
         if variant == "skyblock":
+            # Tabbed create screen (run #50/#51 screenshots): 世界类型
+            # lives on the 世界 tab. Click the tab by calibrated
+            # coords -- OCR-finding "世界" could match 世界名称 or
+            # 创建新的世界 instead. Verify the tab actually opened
+            # （世界类型 label OCR-visible) before cycling; retry once.
             methods = []
             opened = False
-            for attempt in range(2):  # 更多世界选项 may need a second click
-                methods.append(self.ocr_click(
-                    f"run1-05b-pre-more-options{attempt}",
-                    ["更多世界选项", "More World Options"],
-                    COORD_MORE_OPTIONS, wait=4))
-                png = self.shot(f"run1-05c-more-options{attempt}")
+            for attempt in range(2):
+                methods.append(self.click_coord(
+                    f"run1-05b-pre-world-tab{attempt}",
+                    COORD_WORLD_TAB, wait=4))
+                png = self.shot(f"run1-05c-world-tab{attempt}")
                 if classify_create_screen(
                         self.ocr_text(png) or "")["world_type_visible"]:
                     opened = True; break
-                print("skyblock: more-options screen not confirmed, "
+                print("skyblock: world tab not confirmed, "
                       f"attempt {attempt}", flush=True)
             if not opened:
                 return {"variant": variant, "ok": False,
                         "click_methods": methods,
-                        "error": "more-options screen never showed 世界类型; "
+                        "error": "world tab never showed 世界类型; "
                                  "not cycling blind"}
             res = self.cycle_until(
                 "run1-05d-world-type", ["世界类型", "World Type"],
@@ -912,17 +975,18 @@ class Driver:
                 predicate=lambda t: variant_target_reached("skyblock", t))
             methods += res["click_methods"]
             if res["ok"]:
-                methods.append(self.ocr_click(
-                    "run1-05e-pre-done", ["完成", "返回", "确定", "Done"],
-                    COORD_DONE, wait=4))
+                # Back to 游戏 tab for 允许命令 + confirm; verify the
+                # game-tab create screen is showing again.
+                methods.append(self.click_coord(
+                    "run1-05e-pre-game-tab", COORD_GAME_TAB, wait=4))
                 png = self.shot("run1-05f-back-create")
-                back = classify_create_screen(self.ocr_text(png) or "")
-                res["back_on_create_screen"] = bool(
-                    back["more_options_visible"] or back["difficulty_visible"])
+                back_text = self.ocr_text(png) or ""
+                res["back_on_create_screen"] = final_screen_ok(
+                    "skyblock", back_text)
                 if not res["back_on_create_screen"]:
                     res["ok"] = False
-                    res["error"] = ("done-click did not return to create "
-                                    "screen (see run1-05f)")
+                    res["error"] = ("game-tab click did not return to "
+                                    "create screen (see run1-05f)")
             res.update({"variant": variant, "click_methods": methods})
             return res
         if variant == "hardcore":
@@ -1175,10 +1239,14 @@ class Driver:
         self.shot(f"run1-11-chapter-MISSING-{name}")
         return False
     def click_coord(self, name, pos, wait=3):
-        """Screenshot the stage, then click fixed calibrated coordinates."""
+        """Screenshot the stage, then click fixed calibrated
+        coordinates (from real run screenshots). Returns
+        'calibrated' for click_methods accounting -- distinct from
+        'fallback' (uncalibrated guess when OCR missed)."""
         self.shot(name)
-        print("click", name, pos, flush=True)
+        print("click", name, pos, "(calibrated)", flush=True)
         self.click(*pos, wait=wait)
+        return "calibrated"
     def wait_log_any(self, patterns, timeout, label):
         """Wait until any regex pattern appears in the client log.
 
@@ -1370,8 +1438,7 @@ def main():
                     # toggles must not have disturbed it).
                     png = d.shot("run1-06-pre-confirm")
                     final_text = d.ocr_text(png) or ""
-                    final_ok = variant_target_reached(a.variant,
-                                                      final_text)
+                    final_ok = final_screen_ok(a.variant, final_text)
                     summary["variant_setup"]["final_screen_ok"] = final_ok
                     summary["variant_setup"]["final_text_excerpt"] = \
                         final_text[:500]
