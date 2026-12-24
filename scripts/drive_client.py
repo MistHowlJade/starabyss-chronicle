@@ -388,8 +388,27 @@ def final_screen_ok(variant, text):
     if classify_screen(text) == "create":
         return True
     t = _norm(text)
-    return any(p in t for p in ("世界名称", "游戏模式", "难度",
-                                "WorldName", "GameMode", "Difficulty"))
+    if any(p in t for p in ("世界名称", "游戏模式", "难度",
+                            "WorldName", "GameMode", "Difficulty")):
+        return True
+    # Run #55 normal: screen was visually correct （生存/普通/允许命令：开）
+    # but the hover tooltip over 允许命令 garbled OCR so none of the
+    # labels above survived; what did survive was the default world
+    # name + 允许命令 fragments. That combo only occurs on the create
+    # screen (world list has 创建新的世界 but no 允许命令； title has
+    # neither), so it re-confirms create-screen without weakening
+    # the title/world-list rejection.
+    return ("新的世界" in t and "允许" in t) or \
+        ("创建新的世界" in t and "允许命令" in t)
+
+def is_death_screen(text):
+    """Pure predicate: death screen （你死了！/重生/标题屏幕）.
+    Run #55 hardcore: tester was shot by a skeleton at spawn before
+    the chapter collect; every later shot was the death screen and
+    watcher/boss commands were typed into it."""
+    t = _norm(text)
+    return "你死了" in t or ("重生" in t and "标题屏幕" in t) \
+        or "You died" in (text or "")
 
 def classify_screen(text):
     """Pure helper (unit-tested): which screen does OCR text show?
@@ -740,6 +759,34 @@ class Driver:
     def click(self, x, y, wait=2):
         sh("xdotool", "mousemove", str(x), str(y), "click", "1",
            env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
+    def move(self, x, y, wait=1):
+        """Park the mouse without clicking: a hover tooltip over the
+        last-clicked button garbled final-screen OCR in run #55."""
+        sh("xdotool", "mousemove", str(x), str(y),
+           env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
+    def respawn_if_dead(self):
+        """Death-screen recovery: OCR once; if dead, click 重生
+        (button centre ~(640,430) in run #55 shots) and wait.
+        Returns True if a respawn click was made."""
+        png = self.shot("run1-07b-death-check")
+        if is_death_screen(self.ocr_text(png) or ""):
+            print("death screen: clicking respawn", flush=True)
+            self.click(640, 430, wait=6)
+            self.shot("run1-07c-respawned")
+            return True
+        return False
+    def protect_tester(self, cheats_ok):
+        """Creative + daytime right after entering the QA world so
+        spawn hostiles cannot kill the tester mid-evidence (run #55
+        hardcore died to a skeleton before the chapter collect).
+        QA world only; variant difficulty was already verified on
+        the create screen and is not changed."""
+        if not cheats_ok:
+            return {"ok": False, "error": "cheats off on create screen"}
+        self.respawn_if_dead()
+        self.send_command("gamemode creative", wait=3)
+        self.send_command("time set day", wait=2)
+        return {"ok": True, "mode": "creative+day"}
     def key(self, k, wait=2):
         sh("xdotool", "key", k, env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
     def type_text(self, text, wait=1):
@@ -1147,6 +1194,7 @@ class Driver:
                   "present_marker_seen": False,
                   "cheats_path": "create_screen" if cheats_ok else None,
                   "click_methods": []}
+        self.respawn_if_dead()
         for attempt in (1, 2):
             result["attempts"] = attempt
             self.send_command(WATCHER_SUMMON_CMD, wait=4)
@@ -1210,6 +1258,7 @@ class Driver:
                     "error": "boss entity not configured/invalid; "
                              "pass --boss-entity starabyss:abyss_lord"}
         cmds = boss_commands(entity)
+        self.respawn_if_dead()
         result = {"entity": entity, "configured": True, "attempts": 1,
                   "present_marker_seen": False,
                   "phase2_announce_seen": False,
@@ -1496,6 +1545,7 @@ def main():
                     # variant predicate must still hold (skyblock
                     # returns from more-options; hardcore/cheats
                     # toggles must not have disturbed it).
+                    d.move(640, 600)  # park off buttons: no tooltip
                     png = d.shot("run1-06-pre-confirm")
                     final_text = d.ocr_text(png) or ""
                     final_ok = final_screen_ok(a.variant, final_text)
@@ -1560,6 +1610,10 @@ def main():
                     summary["terrain_seconds"] = round(terrain_s)
                 d.shot("run1-07-in-world")
                 if summary["world_entered"]:
+                    summary["tester_protection"] = d.protect_tester(
+                        bool(cheats.get("ok")))
+                    print("tester_protection",
+                          summary["tester_protection"], flush=True)
                     summary["quest_book"] = d.open_quest_book()
                     # Single-pass list collect (expand arrow + scroll
                     # screens, one OCR per screen); per-chapter
