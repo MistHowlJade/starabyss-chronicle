@@ -9,13 +9,23 @@ Generalized from tools/setup_client.py + tools/launch_client.py (1.20.1 Forge)
 to MC 1.21.1 / NeoForge. Portable: all paths relative to --work.
 Outputs <work>/launch.json consumed by drive_client.py.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, urllib.request, zipfile
+import argparse, hashlib, json, os, shutil, subprocess, sys, urllib.parse, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 UA = {"User-Agent": "starabyss-actions-test/1.0"}
 
+def normalize_url(url):
+    """Percent-encode raw spaces/control chars in a download URL.
+    CF fileNames can contain spaces (Geophilic v3.7.mod.jar); a raw
+    space in the forgecdn URL makes http.client raise InvalidURL and
+    kills the whole install (Actions run #48, 2026-12-24). Existing
+    %XX escapes are preserved."""
+    return urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%")
+
 def get(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300).read()
+    return urllib.request.urlopen(
+        urllib.request.Request(normalize_url(url), headers=UA),
+        timeout=300).read()
 
 def download(item):
     url, path, sha1 = item
@@ -69,7 +79,8 @@ def cf_items(man, fetch_json=None):
         # construct the forgecdn URL from fileID + fileName.
         url = d.get("downloadUrl") or (
             f"https://edge.forgecdn.net/files/{f['fileID'] // 1000}/"
-            f"{f['fileID'] % 1000}/{d['fileName']}")
+            f"{f['fileID'] % 1000}/"
+            f"{urllib.parse.quote(d['fileName'])}")
         sha1 = next((h["value"] for h in d.get("hashes", [])
                      if h.get("algo") == 1), None)
         # Shaderpacks ride in the CF manifest too; they belong in
