@@ -362,17 +362,43 @@ def classify_screen(text):
     t = _norm(text)
     if not t:
         return "unknown"
+    # English labels too: run #47 (2026-12-24) all three mrpack
+    # cells stuck "unknown" here; if the zh_cn defaultoptions preset
+    # does not apply on a fresh instance the screen is English and
+    # Chinese-only phrases never match.
     if ("游戏模式" in t and "难度" in t) or "更多世界选项" in t \
-            or "世界名称" in t:
+            or "世界名称" in t \
+            or ("GameMode" in t and "Difficulty" in t) \
+            or "MoreWorldOptions" in t or "WorldName" in t:
         return "create"
-    if "选择世界" in t:
+    if "选择世界" in t or "SelectWorld" in t:
         return "world_list"
-    if "单人游戏" in t and "多人游戏" in t:
+    if ("单人游戏" in t and "多人游戏" in t) \
+            or ("Singleplayer" in t and "Multiplayer" in t):
         return "title"
     if any(p in t for p in ["正在准备生成世界", "生成区块",
-                            "加载地形", "正在加载"]):
+                            "加载地形", "正在加载",
+                            "Preparingforworldcreation",
+                            "Loadingterrain", "Generatingchunks"]):
         return "loading"
     return "unknown"
+
+def ocr_preprocess_cmds(png):
+    """ImageMagick variants for tesseract (pure, unit-tested).
+    Run #47 evidence: the create screen WAS reached (screenshot
+    shows 世界名称/游戏模式：生存/难度：普通） but raw tesseract read
+    none of it -- white text on grey buttons over a blurred bright
+    panorama. Tesseract wants dark-on-light at larger size, so OCR
+    also runs on 2x-upscaled grayscale and inverted copies.
+    Returns [(cmd, out_path, scale), ...]; scale maps OCR coords
+    back to screenshot coords."""
+    base = png[:-4] if png.endswith(".png") else png
+    out = []
+    for suffix, extra in (("-ocr-gray", []), ("-ocr-inv", ["-negate"])):
+        dst = base + suffix + ".png"
+        out.append((["convert", png, "-resize", "200%",
+                     "-colorspace", "Gray"] + extra + [dst], dst, 2))
+    return out
 
 def classify_watcher(logs):
     """Pure helper (unit-tested): Watcher evidence from client log.
@@ -687,18 +713,34 @@ class Driver:
             sh("xdotool", "mousemove", str(x), str(y), "click", "5" if n > 0 else "4",
                env={**os.environ, "DISPLAY": ":99"}); time.sleep(0.3)
         time.sleep(1)
+    def _ocr_variants(self, png):
+        """[(path, scale)]: original + preprocessed copies if
+        ImageMagick convert is available (workflow installs it)."""
+        variants = [(png, 1)]
+        for cmd, dst, scale in ocr_preprocess_cmds(png):
+            try:
+                sh(*cmd, timeout=30)
+                variants.append((dst, scale))
+            except (FileNotFoundError, subprocess.TimeoutExpired,
+                    subprocess.CalledProcessError):
+                pass
+        return variants
     def ocr_find(self, png, phrases):
         """Return (x,y) center of first phrase found via tesseract TSV, else None."""
-        try:
-            r = sh("tesseract", png, "stdout", "-l", "chi_sim+eng", "tsv",
-                   timeout=30)
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            return None
         words = []
-        for line in r.stdout.splitlines()[1:]:
-            f = line.split("\t")
-            if len(f) == 12 and f[11].strip():
-                words.append((f[11].strip(), int(f[6]), int(f[7]), int(f[8]), int(f[9])))
+        for path, scale in self._ocr_variants(png):
+            try:
+                r = sh("tesseract", path, "stdout", "-l",
+                       "chi_sim+eng", "tsv", timeout=30)
+            except (FileNotFoundError, subprocess.TimeoutExpired):
+                continue
+            for line in r.stdout.splitlines()[1:]:
+                f = line.split("\t")
+                if len(f) == 12 and f[11].strip():
+                    words.append((f[11].strip(), int(f[6]) // scale,
+                                  int(f[7]) // scale,
+                                  int(f[8]) // scale,
+                                  int(f[9]) // scale))
         for phrase in phrases:
             for w, x, y, wd, ht in words:
                 if phrase in w:
@@ -712,11 +754,17 @@ class Driver:
                     return x + wd // 2, y + ht // 2
         return None
     def ocr_text(self, png):
-        try:
-            r = sh("tesseract", png, "stdout", "-l", "chi_sim+eng", timeout=30)
-            return r.stdout or ""
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            return None
+        texts, ran = [], False
+        for path, _scale in self._ocr_variants(png):
+            try:
+                r = sh("tesseract", path, "stdout", "-l",
+                       "chi_sim+eng", timeout=30)
+                ran = True
+                if r.stdout:
+                    texts.append(r.stdout)
+            except (FileNotFoundError, subprocess.TimeoutExpired):
+                continue
+        return "\n".join(texts) if ran else None
     def wait_terrain_loaded(self, timeout=TERRAIN_TIMEOUT):
         """Wait until the terrain-loading screen is gone.
 
@@ -913,6 +961,7 @@ class Driver:
         auto-created with defaults, settings no longer changeable),
         or 'unknown' on timeout. Never clicks confirm here."""
         methods, list_clicks, t0 = [], 0, time.time()
+        self.last_create_ocr_excerpt = ""
         while time.time() - t0 < timeout:
             if self.proc is not None and self.proc.poll() is not None:
                 return "unknown", methods
@@ -921,9 +970,14 @@ class Driver:
                       "starting (auto-created world)", flush=True)
                 return "generating", methods
             png = self.shot("run1-03-screen-poll")
-            state = classify_screen(self.ocr_text(png) or "")
+            ocr = self.ocr_text(png) or ""
+            # Keep the raw OCR: run #47 failed here with no text
+            # recorded, leaving nothing to diagnose from.
+            self.last_create_ocr_excerpt = ocr[:500]
+            state = classify_screen(ocr)
             print(f"create-screen wait: {state} at "
-                  f"{time.time() - t0:.0f}s", flush=True)
+                  f"{time.time() - t0:.0f}s ocr={ocr[:200]!r}",
+                  flush=True)
             if state == "create":
                 return "create", methods
             if state == "world_list" and list_clicks < 3:
@@ -1299,6 +1353,8 @@ def main():
             screen_state, wait_methods = d.wait_create_screen()
             nav_methods += wait_methods
             summary["create_screen_state"] = screen_state
+            summary["create_screen_ocr_excerpt"] = getattr(
+                d, "last_create_ocr_excerpt", "")
             cheats = {"ok": False, "click_methods": [], "path": None}
             proceed = False
             if screen_state == "create":
