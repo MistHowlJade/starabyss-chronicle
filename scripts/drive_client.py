@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """v7.6: three-variant x two-format (mrpack / CF zip) Actions matrix
-for v7.6.0 (prologue marker 【v7.6.0 星渊修复版】 OCR phrases -- OCR
-keys ONLY on v7.6 (【v7.6.0】/星渊修复版/v7.6.0/v7.6), never
-v7.5/星渊玉衡版 or older, so a v7.5.0 (or older) pack cannot fake
-v7.6.0 quest-book evidence; 60 chapters ch00-ch59 as v7.5.0.
+for v7.6.1 (prologue marker 【v7.6.1 星渊修复版】 OCR phrases -- OCR
+keys ONLY on v7.6.1 (【v7.6.1】/v7.6.1), never v7.6.0/v7.6 or
+older: v7.6.0 shares the 星渊修复版 suffix, so the bare suffix
+proves nothing and is NOT a phrase; a v7.6.0 (or older) pack
+cannot fake v7.6.1 quest-book evidence; 60 chapters ch00-ch59.
 Format is recorded via --pack-format into summary.json pack_format
 and gated in compute_verdict, so mrpack evidence cannot stand in
 for a CF-zip cell (or vice versa); install itself is format-blind
@@ -98,21 +99,22 @@ TERRAIN_TIMEOUT = 600
 TERRAIN_MIN_WAIT = 45
 LOADING_PHRASES = ["加载地形", "正在加载", "生成区块", "Loading terrain",
                    "Generating chunks", "Loading world"]
-# Prologue marker full text is 【v7.6.0 星渊修复版】 (the shipped
-# v7.6.0 packs' marker, verified against the delivered packs);
-# OCR phrases also key on 【v7.6.0】 / 星渊修复版 / v7.6.0 / v7.6
-# in case OCR drops brackets or part of the name. Do NOT add
-# "v7.5" / "星渊玉衡版" (or older) back: a v7.5.0 pack must not
-# fake v7.6.0 quest-book evidence (unit test drives a v7.5-marker
-# screen through open_quest_book and requires no confirmation).
+# Prologue marker full text is 【v7.6.1 星渊修复版】 (v7.6.1
+# staging packs' subtitle); OCR phrases also key on 【v7.6.1】 /
+# v7.6.1 in case OCR drops brackets or part of the name. Do NOT
+# add bare "星渊修复版" or generic "v7.6" back: v7.6.0's marker
+# 【v7.6.0 星渊修复版】 shares the suffix, so either would let the
+# old pack fake v7.6.1 quest-book evidence (unit test drives a
+# v7.6.0-marker screen through open_quest_book, requires no
+# confirmation). Same for v7.5/星渊玉衡版 or older.
 # NOTE v4.7.0 run1-08 shows the book OPEN with the marker visible
 # yet OCR missed every phrase (quest_book=false): OCR false must
 # be judged by a human looking at run1-08/09, never auto-passed
 # or auto-failed.
-PROLOGUE_MARKER = "【v7.6.0 星渊修复版】"
+PROLOGUE_MARKER = "【v7.6.1 星渊修复版】"
 QUESTBOOK_PHRASES = ["坠星序章", "序章", "任务书", "主线", "本章总览",
                      "本章", "个任务", "奖励", PROLOGUE_MARKER,
-                     "【v7.6.0】", "星渊修复版", "v7.6.0", "v7.6"]
+                     "【v7.6.1】", "v7.6.1"]
 # 1280x720, guiScale 3, window at 0,0 under Xvfb (v4.0.9 shots, window
 # interior offset removed): singleplayer centre (640,320) -- the old OCR
 # fallback y=285 sat just above the button; create buttons centre (400,685).
@@ -147,7 +149,7 @@ COORD_MORE_TAB = (1010, 40)
 # summary.json instead of silently creating the wrong world. Fixed
 # fallbacks (1280x720 guiScale 3, vanilla layout estimate) are used only
 # when OCR cannot find the label, and are flagged as fallback in summary.
-# v7.6.0 packs: 60 chapters (ch00-ch59, same layout as v7.5.0;
+# v7.6.1 packs: 60 chapters (ch00-ch59, same layout as v7.6.0;
 # ch59 裂隙那一头 Boss chapter), 普通 410 Mod/5318 任务、空岛
 # 365/5323、硬核 416/5318. If a future build adds a chapter,
 # update EXPECTED_CHAPTER_COUNT + VARIANT_CHAPTERS and re-run
@@ -187,8 +189,21 @@ COORD_OPEN_LAN = (797, 425)
 # edge (run #53 run1-09, x~25,y~360); old click (90,360) landed
 # inside the quest panel and the list never expanded.
 COORD_CHAPTER_EXPAND = (25, 360)
-COORD_ALLOW_CHEATS = (640, 360)
-COORD_START_LAN = (640, 685)
+# LAN screen calibrated from run67-68 normal-cf run1-13c2-lan-screen
+# (1280x720): title 局域网世界, 允许命令：关 button right half
+# ~(880,330), 创建局域网世界 ~(400,685). These are LAN-screen only;
+# the create screen's 允许命令 button is COORD_ALLOW_COMMANDS
+# (640,424) above -- do not conflate. Current zh translation is
+# 允许命令/创建局域网世界; old 允许作弊/开始局域网世界 kept for
+# other lang versions, English kept too.
+COORD_ALLOW_CHEATS = (880, 330)
+COORD_START_LAN = (400, 685)
+LAN_ALLOW_PHRASES = ["允许命令", "允许作弊", "Allow Cheats",
+                     "Allow Commands"]
+LAN_START_PHRASES = ["创建局域网世界", "开始局域网世界",
+                     "Start LAN World"]
+LAN_SCREEN_PHRASES = ["局域网世界", "允许命令", "允许作弊",
+                      "Allow Cheats", "Allow Commands"]
 # Create screen appears only after datapack prep (~20s in v4.7.0
 # evidence, longer on slow runners); poll OCR instead of fixed sleeps.
 CREATE_SCREEN_TIMEOUT = 240
@@ -228,6 +243,18 @@ WATCHER_DIALOGUE_PHRASES = ["你来了", "裂隙边上", "别急着赶路",
                             "任务书翻到", "芷蘅守田", "灵石别攒",
                             "我守的从来不是", "四条路不必",
                             "放在你家门口", "星渊之心面前"]
+# run67-68: watcher summoned/NoAI/tp ^ ^ ^2/facing feet, yet 5
+# right-clicks never talked in five cells -- screenshot shows
+# over-shoulder third person, crosshair right of the Watcher, so
+# the interact ray misses. Dialogue therefore cycles perspective
+# with F5: press twice first (over-shoulder -> front third person
+# -> first person), face + 2 clicks; then +1 press (back to
+# over-shoulder) face + 2; then +1 (front) face + 2. Bounded,
+# covers all three starting perspectives. Pure plan, unit-tested.
+WATCHER_PERSPECTIVE_PLAN = [(2, 2), (1, 2), (1, 2)]
+def watcher_perspective_plan():
+    """[(f5_presses, right_clicks), ...] dialogue rounds."""
+    return list(WATCHER_PERSPECTIVE_PLAN)
 PERMISSION_DENIED_PHRASES = ["没有权限", "没有使用该命令的权限",
                              "Unknown or incomplete command",
                              "未知或不完整的命令"]
@@ -379,12 +406,16 @@ def cheats_on_reached(text):
     follow the label (开 elsewhere on screen proves nothing)."""
     t = _norm(text)
     # 允 is OCR-misread as 多/介/人 on the grey button (run #50/#51
-    # tuning); the value must still sit right after 命令. 开 itself
-    # is misread as 天 (run59-64 normal-mrpack: 允许命令：天 while
-    # actually ON, cycle burned 2 tries and gave up), so 天 counts
-    # ONLY in the value slot right after 命令： -- 关 still fails,
-    # a stray 天 elsewhere proves nothing.
-    return bool(re.search(r"[允多介人]许命令[:：][开天]", t)
+    # tuning); the value must still sit right after 命令. 天 is NOT
+    # accepted as 开: run67-68 normal-cf screenshot proves 关 is
+    # also OCR-misread as 天 (允许命令：天 while actually OFF), and
+    # accepting it skipped the toggle, so every command was
+    # permission-denied. Only a literal 开/ON counts. If a real 开
+    # is misread as 天, cycle_until clicks it off, re-reads 关/天,
+    # clicks again (max_cycles=2 = back to ON) and still reports
+    # not-reached -- fail closed, never a false success; the LAN
+    # fallback then gets its chance. A false ON is far worse.
+    return bool(re.search(r"[允多介人]许命令[:：]开", t)
                 or re.search(r"AllowCommands[:：]ON", t, re.I))
 
 # run59-64: the tester's hotbar had a book selected （论玫瑰金）;
@@ -411,13 +442,17 @@ def is_blocking_gui(text):
     t = _norm(text)
     return is_book_gui(text) or "游戏菜单" in t \
         or ("对局域网开放" in t and "回到游戏" in t) \
+        or ("局域网世界" in t and "允许命令" in t) \
         or "GameMenu" in t or "BacktoGame" in t
 
 def lan_cheats_on_reached(text):
-    """Pure predicate: Open-to-LAN screen 允许作弊 shows ON."""
+    """Pure predicate: Open-to-LAN screen 允许命令 (current zh;
+    old 允许作弊) shows ON. Same 天 rule as cheats_on_reached:
+    only literal 开/ON, never the ambiguous 天 misread."""
     t = _norm(text)
-    return bool(re.search(r"允许作弊[:：]开", t)
-                or re.search(r"AllowCheats[:：]ON", t, re.I))
+    return bool(re.search(r"允许(?:作弊|命令)[:：]开", t)
+                or re.search(r"Allow(?:Cheats|Commands)[:：]ON",
+                             t, re.I))
 
 def final_screen_ok(variant, text):
     """Pure predicate (unit-tested): confirm-screen re-verification
@@ -552,6 +587,28 @@ def parse_chapter_titles(snbt_texts):
                                      flat[-1]).strip())
     return titles
 
+def parse_lang_chapter_titles(snbt_texts):
+    """Chapter titles from FTB Quests lang .snbt texts (pure,
+    unit-tested). FTB Quests 2101.1.41 externalises ALL text to
+    config/ftbquests/quests/lang/en_us.snbt (fallback_locale
+    defaults to en_us, so even the Chinese text is filed there)
+    and re-saved chapter files carry no title field at all --
+    run67-68: 60 chapter files, 0 titles parsed, six cells red.
+    Lang keys: chapter.<HEXID>.title: "坠星序章" (key quoted or
+    not), quest.<HEXID>.title / chapter.<HEXID>.chapter_subtitle
+    alongside. ONLY chapter.*.title counts; a quest title must
+    never inflate the chapter count (known-bad unit test).
+    Colour codes (&6 etc.) stripped, empties dropped."""
+    titles = []
+    for text in snbt_texts:
+        for m in re.finditer(
+                r'"?chapter\.[0-9A-Fa-f]+\.title"?\s*:\s*"([^"]*)"',
+                text):
+            t = re.sub(r"&[0-9a-fk-or]", "", m.group(1)).strip()
+            if t:
+                titles.append(t)
+    return titles
+
 def read_chapter_config(work, expected):
     """Existence proof from the installed instance: parse every
     ftbquests/quests/chapters/*.snbt title under instance/ and
@@ -563,21 +620,34 @@ def read_chapter_config(work, expected):
     ships 60 chapter files. Titles deduped (config+save copies of
     one chapter count once). File count + path samples recorded
     for diagnosis; missing dir/files = count 0, everything
-    missing (fail closed, never a pass)."""
+    missing (fail closed, never a pass).
+    run67-68: FTB Quests 2101.1.41 re-saves chapters WITHOUT title
+    fields and externalises text to quests/lang/*.snbt, so chapter
+    titles are the union of chapters/*.snbt titles and lang
+    chapter.*.title values (see parse_lang_chapter_titles). No
+    lang file and no chapter titles still = count 0, fail closed."""
     import glob as _glob
     inst = os.path.join(work, "instance")
     paths = sorted(_glob.glob(os.path.join(
         inst, "**", "ftbquests", "quests", "chapters", "*.snbt"),
         recursive=True))
-    texts = []
-    for p in paths:
-        try:
-            with open(p, errors="ignore") as f:
-                texts.append(f.read())
-        except OSError:
-            pass
+    lang_paths = sorted(_glob.glob(os.path.join(
+        inst, "**", "ftbquests", "quests", "lang", "*.snbt"),
+        recursive=True))
+    def _read_all(ps):
+        out = []
+        for p in ps:
+            try:
+                with open(p, errors="ignore") as f:
+                    out.append(f.read())
+            except OSError:
+                pass
+        return out
+    texts = _read_all(paths)
+    lang_texts = _read_all(lang_paths)
     titles, seen = [], set()
-    for t in parse_chapter_titles(texts):
+    for t in (parse_chapter_titles(texts)
+              + parse_lang_chapter_titles(lang_texts)):
         if t not in seen:
             seen.add(t); titles.append(t)
     missing = [n for n in expected
@@ -594,7 +664,13 @@ def read_chapter_config(work, expected):
             "chapters_config_sample_head":
                 texts[0][:300] if texts else "",
             "chapters_config_sample_tail":
-                texts[0][-300:] if texts else ""}
+                texts[0][-300:] if texts else "",
+            # run67-68 lang externalisation: file count + head of
+            # the first lang file, so a future count=0 shows
+            # whether lang existed and what shape it had.
+            "chapters_lang_files": len(lang_paths),
+            "chapters_lang_sample_head":
+                lang_texts[0][:500] if lang_texts else ""}
 
 def say_marker_pattern(marker):
     """Regex (re.M) for a REAL say-output marker line:
@@ -831,7 +907,7 @@ def compute_verdict(summary):
                   "loaded terrain + HUD, not the loading screen")
     manual.append("quest book: run1-08-questbook-u.png + "
                   f"run1-09-chapters.png ({EXPECTED_CHAPTER_COUNT} "
-                  "chapters expected [v7.6.0 packs, ch00-ch59], "
+                  "chapters expected [v7.6.1 packs, ch00-ch59], "
                   f"prologue marker {PROLOGUE_MARKER}, ch59 裂隙那一头 / ch58 星渊群像 / "
                   "ch57 星渊终局 entries, no ?/pink-black icons)")
     if not checks["quest_book"]:
@@ -1311,14 +1387,19 @@ class Driver:
             png = self.shot("run1-13g-esc-to-game")
             if not text_has(self.ocr_text(png) or "",
                             ["游戏菜单", "对局域网开放", "允许作弊",
+                             "允许命令", "局域网世界",
                              "Game Menu", "Open to LAN", "Allow Cheats"]):
                 return True
         return False
     def open_lan_cheats(self):
         """Fallback cheats path in-world: Esc -> 对局域网开放 ->
-        允许作弊：开 -> 开始局域网世界. OCR-first, screenshots each
-        step; any failure leaves the pause menu via Esc and records
-        ok=False (watcher checks then stay red, honestly)."""
+        允许命令：开 -> 创建局域网世界 (current zh; old 允许作弊/
+        开始局域网世界 kept). run67-68 normal-cf: the LAN screen
+        DID open but the driver only knew the old translation, so
+        OCR never confirmed it and the fallback was abandoned.
+        OCR-first, screenshots each step; any failure leaves the
+        pause menu via Esc and records ok=False (watcher checks
+        then stay red, honestly)."""
         methods = []
         self.key("Escape", wait=3)
         png = self.shot("run1-13b-pause-menu")
@@ -1334,27 +1415,35 @@ class Driver:
         # run #53 clicked beside the button, stayed on the pause
         # menu, and cycle_until burned its clicks there.
         png = self.shot("run1-13c2-lan-screen")
-        if not text_has(self.ocr_text(png) or "",
-                        ["允许作弊", "Allow Cheats"]):
+        if not text_has(self.ocr_text(png) or "", LAN_SCREEN_PHRASES):
             self._esc_to_game()
             return {"ok": False, "click_methods": methods,
                     "error": "LAN screen never opened after Open to "
                              "LAN click (see run1-13c2)"}
         res = self.cycle_until(
-            "run1-13d-lan-cheats", ["允许作弊", "Allow Cheats"],
+            "run1-13d-lan-cheats", LAN_ALLOW_PHRASES,
             COORD_ALLOW_CHEATS, [], max_cycles=2,
             predicate=lan_cheats_on_reached)
         methods += res["click_methods"]
         if not res["ok"]:
             self._esc_to_game()
             return {"ok": False, "click_methods": methods,
-                    "error": "LAN 允许作弊 never showed 开"}
+                    "error": "LAN 允许命令 never showed 开"}
         methods.append(self.ocr_click(
-            "run1-13e-pre-start-lan",
-            ["开始局域网世界", "Start LAN World"],
+            "run1-13e-pre-start-lan", LAN_START_PHRASES,
             COORD_START_LAN, wait=5))
         self.shot("run1-13f-lan-started")
         return {"ok": True, "click_methods": methods, "path": "lan"}
+    def _dialogue_in_log(self):
+        """Dialogue line already in client log? OCR can miss the
+        chat line; the log cannot. Any distinctive phrase or the
+        守望者： speaker prefix counts (nameplate never reaches
+        the log). Missing log path (unit fakes) = False."""
+        try:
+            return any(self.log_contains(p) for p in
+                       WATCHER_DIALOGUE_PHRASES + ["守望者："])
+        except (AttributeError, OSError):
+            return False
     def verify_watcher(self, cheats_ok):
         """Summon the Watcher in front of the player, screenshot,
         right-click for dialogue. Evidence tiers: present-marker /
@@ -1365,6 +1454,8 @@ class Driver:
         a miss is recorded, never retried blindly forever."""
         result = {"attempts": 0, "dialogue_ocr": False,
                   "present_marker_seen": False, "gui_guard_closed": 0,
+                  "perspective_presses": 0,
+                  "dialogue_after_perspective": None,
                   "cheats_path": "create_screen" if cheats_ok else None,
                   "click_methods": []}
         self.respawn_if_dead()
@@ -1398,41 +1489,43 @@ class Driver:
             result["gui_guard_closed"] += 1
         self.send_command(CLEAR_MAINHAND_CMD, wait=2)
         self.send_command(WATCHER_TP_CMD, wait=3)
-        self.send_command(WATCHER_FACE_CMD, wait=2)
         self.shot("run1-13-watcher")
-        # Dialogue: right-click at crosshair centre. Up to 3
-        # clicks, OCR after each; a book GUI after any click is
-        # Esc-closed before the next click (never blind Esc).
-        # If no dialogue, tp closer again and click twice more --
-        # he wanders slowly, so act promptly but bounded.
-        for i in range(3):
-            self.right_click(wait=2)
-            png = self.shot("run1-14-watcher-dialogue")
-            text = self.ocr_text(png) or ""
-            if text_has(text, WATCHER_DIALOGUE_PHRASES):
-                result["dialogue_ocr"] = True
-                result["dialogue_clicks"] = i + 1
-                break
-            if self.close_blocking_gui(
-                    "run1-14b-dialogue-gui-guard", text=text):
-                result["gui_guard_closed"] += 1
-        if not result["dialogue_ocr"] and result["present_marker_seen"]:
+        # Dialogue (run67-68 over-shoulder crosshair offset):
+        # cycle perspective with F5 per watcher_perspective_plan
+        # (2 presses, then 1, then 1 -- all three starting views
+        # covered, bounded), face him by command each round, 2
+        # right-clicks per round. After every click check OCR
+        # AND the client log for a dialogue line, stop at the
+        # first hit. A book GUI after any click is Esc-closed
+        # before the next click (never blind Esc).
+        clicks = 0
+        for presses, round_clicks in watcher_perspective_plan():
+            for _ in range(presses):
+                self.key("F5", wait=2)
+                result["perspective_presses"] += 1
+            # Book-GUI guard already ran pre-dialogue and runs
+            # after every click below, so commands here are safe.
             self.send_command(CLEAR_MAINHAND_CMD, wait=2)
             self.send_command(WATCHER_TP_CMD, wait=3)
             self.send_command(WATCHER_FACE_CMD, wait=2)
             self.shot("run1-13-watcher")
-            for i in range(2):
+            for _ in range(round_clicks):
                 self.right_click(wait=2)
+                clicks += 1
                 png = self.shot("run1-14-watcher-dialogue")
                 text = self.ocr_text(png) or ""
-                if text_has(text, WATCHER_DIALOGUE_PHRASES):
+                if text_has(text, WATCHER_DIALOGUE_PHRASES) \
+                        or self._dialogue_in_log():
                     result["dialogue_ocr"] = True
-                    result["dialogue_clicks"] = 3 + i + 1
-                    result["dialogue_after_tp"] = True
+                    result["dialogue_clicks"] = clicks
+                    result["dialogue_after_perspective"] = \
+                        result["perspective_presses"]
                     break
                 if self.close_blocking_gui(
                         "run1-14b-dialogue-gui-guard", text=text):
                     result["gui_guard_closed"] += 1
+            if result["dialogue_ocr"]:
+                break
         self.shot("run1-14-watcher-dialogue")
         return result
     def verify_boss(self, entity):
