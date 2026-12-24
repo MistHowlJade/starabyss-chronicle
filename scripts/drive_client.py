@@ -179,8 +179,14 @@ COORD_ALLOW_COMMANDS = (640, 424)
 COORD_WORLD_TYPE = (640, 258)
 COORD_MORE_OPTIONS = COORD_WORLD_TAB  # legacy name; tabbed UI now
 COORD_DONE = COORD_GAME_TAB
-# Pause-menu / LAN-screen fallbacks (uncalibrated estimates, OCR first):
-COORD_OPEN_LAN = (640, 470)
+# Pause-menu / LAN-screen fallbacks (OCR first). COORD_OPEN_LAN
+# calibrated from run #53 pause-menu screenshot (button x650-945,
+# y403-448); the old (640,470) missed and LAN never opened.
+COORD_OPEN_LAN = (797, 425)
+# FTB Quests chapter-list expand arrow: white triangle at the left
+# edge (run #53 run1-09, x~25,y~360); old click (90,360) landed
+# inside the quest panel and the list never expanded.
+COORD_CHAPTER_EXPAND = (25, 360)
 COORD_ALLOW_CHEATS = (640, 360)
 COORD_START_LAN = (640, 685)
 # Create screen appears only after datapack prep (~20s in v4.7.0
@@ -725,6 +731,7 @@ class Driver:
         self.work, self.shots = work, shots
         self.log_path = os.path.join(work, "client.log")
         self.proc = None
+        self._cmd_shot_seq = 0
         os.makedirs(shots, exist_ok=True)
     def shot(self, name):
         p = os.path.join(self.shots, name + ".png")
@@ -747,12 +754,15 @@ class Driver:
         sh("xdotool", "click", "3",
            env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
     def send_command(self, cmd, wait=3):
-        """Open chat with '/', type command (slash prefilled), Enter.
-        Screenshot the typed command first so a mistype is evidence,
-        not a mystery."""
-        self.key("slash", wait=2)
-        self.type_text(cmd, wait=1)
-        self.shot("run1-13a-command-typed")
+        """Open chat with 't', type '/'+command, Enter. Run #53 used
+        the slash key and no command ever reached the log; 't' is the
+        plain chat key and the slash is typed text. Each command gets
+        its own evidence shot (the old shared name was overwritten by
+        later commands, hiding the first summon)."""
+        self.key("t", wait=2)
+        self.type_text("/" + cmd, wait=1)
+        self._cmd_shot_seq = getattr(self, "_cmd_shot_seq", 0) + 1
+        self.shot(f"run1-13a-command-{self._cmd_shot_seq:02d}-typed")
         self.key("Return", wait=wait)
     def log_contains(self, phrase):
         try:
@@ -1071,6 +1081,19 @@ class Driver:
             predicate=cheats_on_reached)
         res["path"] = "create_screen" if res["ok"] else None
         return res
+    def _esc_to_game(self):
+        """Esc until the pause/LAN menu text is gone (max 3). A blind
+        double-Esc reopened the pause menu in run #53 when the LAN
+        screen had never opened, and watcher/boss commands were then
+        typed into the menu."""
+        for _ in range(3):
+            self.key("Escape", wait=2)
+            png = self.shot("run1-13g-esc-to-game")
+            if not text_has(self.ocr_text(png) or "",
+                            ["游戏菜单", "对局域网开放", "允许作弊",
+                             "Game Menu", "Open to LAN", "Allow Cheats"]):
+                return True
+        return False
     def open_lan_cheats(self):
         """Fallback cheats path in-world: Esc -> 对局域网开放 ->
         允许作弊：开 -> 开始局域网世界. OCR-first, screenshots each
@@ -1087,13 +1110,23 @@ class Driver:
         methods.append(self.ocr_click(
             "run1-13c-pre-open-lan", ["对局域网开放", "Open to LAN"],
             COORD_OPEN_LAN, wait=4))
+        # Verify the LAN screen actually opened before cycling:
+        # run #53 clicked beside the button, stayed on the pause
+        # menu, and cycle_until burned its clicks there.
+        png = self.shot("run1-13c2-lan-screen")
+        if not text_has(self.ocr_text(png) or "",
+                        ["允许作弊", "Allow Cheats"]):
+            self._esc_to_game()
+            return {"ok": False, "click_methods": methods,
+                    "error": "LAN screen never opened after Open to "
+                             "LAN click (see run1-13c2)"}
         res = self.cycle_until(
             "run1-13d-lan-cheats", ["允许作弊", "Allow Cheats"],
             COORD_ALLOW_CHEATS, [], max_cycles=2,
             predicate=lan_cheats_on_reached)
         methods += res["click_methods"]
         if not res["ok"]:
-            self.key("Escape", wait=2); self.key("Escape", wait=2)
+            self._esc_to_game()
             return {"ok": False, "click_methods": methods,
                     "error": "LAN 允许作弊 never showed 开"}
         methods.append(self.ocr_click(
@@ -1224,6 +1257,33 @@ class Driver:
         result["gone_marker_seen"] = bool(ok)
         self.shot("run1-17-boss-cleanup")
         return result
+    def collect_chapters(self, names, max_screens=14):
+        """Single-pass chapter-list evidence: expand the list, then
+        scroll down screen by screen OCR-ing each screen ONCE and
+        collecting every wanted name visible. Replaces per-chapter
+        scroll-search (15 chapters x 12 screens x 6 OCR variants =
+        ~40min/cell in run #53; normal/hardcore hit the 2h cap).
+        Stops when all found, the screen stops changing, or
+        max_screens is reached. Returns (found, missing) in the
+        input order; a name never OCR-seen stays missing (red)."""
+        self.click(*COORD_CHAPTER_EXPAND, wait=3)
+        remaining = list(names); seen_texts = []
+        for screen in range(max_screens):
+            png = self.shot(f"run1-10-chapters-screen{screen}")
+            text = self.ocr_text(png) or ""
+            norm = re.sub(r"\s+", "", text)
+            remaining = [n for n in remaining if n not in norm]
+            if not remaining:
+                break
+            if norm and norm in seen_texts:
+                print("chapters: list stopped changing, "
+                      f"{len(remaining)} still missing", flush=True)
+                break
+            seen_texts.append(norm)
+            self.scroll(6, x=100, y=360)
+        self.shot("run1-09-chapters")
+        found = [n for n in names if n not in remaining]
+        return found, remaining
     def find_and_open_chapter(self, name, idx):
         """Scroll-search the chapter list (down, then up) for one chapter.
         Returns True if OCR found and clicked it; screenshots either way."""
@@ -1501,12 +1561,13 @@ def main():
                 d.shot("run1-07-in-world")
                 if summary["world_entered"]:
                     summary["quest_book"] = d.open_quest_book()
-                    d.click(90, 360, wait=3)  # expand chapter list (left arrow)
-                    d.shot("run1-09-chapters")
-                    for i, name in enumerate(VARIANT_CHAPTERS[a.variant]):
-                        # 四线新章 + variant chapters; scroll-search, record miss
-                        found = d.find_and_open_chapter(name, i)
-                        summary["chapters_found" if found else "chapters_missing"].append(name)
+                    # Single-pass list collect (expand arrow + scroll
+                    # screens, one OCR per screen); per-chapter
+                    # scroll-search timed cells out in run #53/#54.
+                    found, missing = d.collect_chapters(
+                        VARIANT_CHAPTERS[a.variant])
+                    summary["chapters_found"] = found
+                    summary["chapters_missing"] = missing
                     if summary["chapters_found"] and not summary["quest_book"]:
                         # Chapter list OCR-clicked => book was open even
                         # if the U-shot OCR missed (v4.4.0 Normal case).
