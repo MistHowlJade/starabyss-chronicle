@@ -372,9 +372,39 @@ def cheats_on_reached(text):
     follow the label (开 elsewhere on screen proves nothing)."""
     t = _norm(text)
     # 允 is OCR-misread as 多/介/人 on the grey button (run #50/#51
-    # tuning); the value must still sit right after 命令.
-    return bool(re.search(r"[允多介人]许命令[:：]开", t)
+    # tuning); the value must still sit right after 命令. 开 itself
+    # is misread as 天 (run59-64 normal-mrpack: 允许命令：天 while
+    # actually ON, cycle burned 2 tries and gave up), so 天 counts
+    # ONLY in the value slot right after 命令： -- 关 still fails,
+    # a stray 天 elsewhere proves nothing.
+    return bool(re.search(r"[允多介人]许命令[:：][开天]", t)
                 or re.search(r"AllowCommands[:：]ON", t, re.I))
+
+# run59-64: the tester's hotbar had a book selected （论玫瑰金）;
+# right-clicking the Watcher opened the book GUI instead of
+# dialogue, and every later Boss command was typed into the book
+# (run1-13-watcher/run1-16-boss shots are the book screen in the
+# affected cells). Dialogue prep therefore clears the main hand
+# by command, and any GUI that would swallow chat commands is
+# Esc-closed only when OCR actually sees it (blind Esc in-world
+# opens the pause menu and swallows commands just the same).
+CLEAR_MAINHAND_CMD = ("item replace entity @s weapon.mainhand "
+                      "with minecraft:air")
+def is_book_gui(text):
+    """Pure predicate: a written-book GUI is open. 完成 (Done
+    button) AND 页 (page indicator) together, or the book title;
+    a lone 完成 (quest-book/other screens) is not enough."""
+    t = _norm(text)
+    return "论玫瑰金" in t or ("完成" in t and "页" in t) \
+        or ("Done" in (text or "") and "Page" in (text or ""))
+def is_blocking_gui(text):
+    """Pure predicate: book GUI or pause menu -- either swallows
+    chat commands typed after it. Death screen is NOT here
+    (respawn_if_dead owns it; Esc does nothing useful there)."""
+    t = _norm(text)
+    return is_book_gui(text) or "游戏菜单" in t \
+        or ("对局域网开放" in t and "回到游戏" in t) \
+        or "GameMenu" in t or "BacktoGame" in t
 
 def lan_cheats_on_reached(text):
     """Pure predicate: Open-to-LAN screen 允许作弊 shows ON."""
@@ -500,14 +530,21 @@ def parse_chapter_titles(snbt_texts):
 
 def read_chapter_config(work, expected):
     """Existence proof from the installed instance: parse every
-    config/ftbquests/quests/chapters/*.snbt title and check the
-    expected variant chapters are present (substring: titles may
-    carry suffixes like 空岛生存：筛矿与安家）. Missing dir/files =
-    count 0, everything missing (fail closed, never a pass)."""
+    ftbquests/quests/chapters/*.snbt title under instance/ and
+    check the expected variant chapters are present (substring:
+    titles may carry suffixes like 空岛生存：筛矿与安家）. Recursive
+    because FTB Quests materialises chapters under the world save
+    (saves/<world>/ftbquests/...) as well as config/ -- run59-64
+    all six cells read count=0 from config/ alone while the pack
+    ships 60 chapter files. Titles deduped (config+save copies of
+    one chapter count once). File count + path samples recorded
+    for diagnosis; missing dir/files = count 0, everything
+    missing (fail closed, never a pass)."""
     import glob as _glob
+    inst = os.path.join(work, "instance")
     paths = sorted(_glob.glob(os.path.join(
-        work, "instance", "config", "ftbquests", "quests",
-        "chapters", "*.snbt")))
+        inst, "**", "ftbquests", "quests", "chapters", "*.snbt"),
+        recursive=True))
     texts = []
     for p in paths:
         try:
@@ -515,12 +552,43 @@ def read_chapter_config(work, expected):
                 texts.append(f.read())
         except OSError:
             pass
-    titles = parse_chapter_titles(texts)
+    titles, seen = [], set()
+    for t in parse_chapter_titles(texts):
+        if t not in seen:
+            seen.add(t); titles.append(t)
     missing = [n for n in expected
                if not any(n in t for t in titles)]
     return {"chapters_config_count": len(titles),
             "chapters_config_titles": titles,
-            "chapters_config_missing": missing}
+            "chapters_config_missing": missing,
+            "chapters_config_files": len(paths),
+            "chapters_config_file_samples":
+                [os.path.relpath(p, inst) for p in paths[:5]]}
+
+def say_marker_pattern(marker):
+    """Regex (re.M) for a REAL say-output marker line:
+    "[CHAT] [Tester] MARKER" / "[CHAT] MARKER" at line end.
+    run59-64 normal-mrpack (cheats off): the command-error echo
+    "[CHAT] execute if entity ... run say WATCHER_QA_PRESENT
+    <--[此处]" contains the marker string and faked present in
+    both classify_* and the wait_log_any present check (which
+    also suppressed the LAN-cheats fallback). The echo shape --
+    marker preceded by "run say", followed by <--[ -- never
+    matches this pattern."""
+    return r"\]\s*(?:\[[^\]]+\]\s*)?" + re.escape(marker) + r"\s*$"
+def _is_say_marker_line(line, marker):
+    """Pure predicate: line is genuine say output of marker, not
+    a command echo/error line quoting it."""
+    if marker not in line:
+        return False
+    if "<--[" in line or "未知或不完整的命令" in line \
+            or "Unknown or incomplete command" in line:
+        return False
+    if "execute" in line and ("run say " + marker) in line:
+        return False
+    return bool(re.search(say_marker_pattern(marker), line))
+def _marker_lines(lines, marker):
+    return [l for l in lines if _is_say_marker_line(l, marker)]
 
 def classify_watcher(logs):
     """Pure helper (unit-tested): Watcher evidence from client log.
@@ -529,7 +597,7 @@ def classify_watcher(logs):
     distinctive dialogue snippet. Permission-denied lines are kept
     as excerpts so a cheats-off failure is diagnosable, not silent."""
     lines = logs.splitlines()
-    present = [l for l in lines if "WATCHER_QA_PRESENT" in l]
+    present = _marker_lines(lines, "WATCHER_QA_PRESENT")
     feedback = [l for l in lines
                 if ("Summoned new" in l or "已召唤" in l
                     or "召唤了新的" in l)
@@ -558,8 +626,8 @@ def classify_boss(logs, entity=""):
     A marker from a previous run cannot leak in: logs are per-run
     files read after all cold starts."""
     lines = logs.splitlines()
-    present = [l for l in lines if "BOSS_QA_PRESENT" in l]
-    gone = [l for l in lines if "BOSS_QA_GONE" in l]
+    present = _marker_lines(lines, "BOSS_QA_PRESENT")
+    gone = _marker_lines(lines, "BOSS_QA_GONE")
     feedback = [l for l in lines
                 if ("Summoned new" in l or "已召唤" in l)
                 and entity and entity.split(":")[-1] in l]
@@ -832,6 +900,21 @@ class Driver:
             print("death screen: clicking respawn", flush=True)
             self.click(640, 430, wait=6)
             self.shot("run1-07c-respawned")
+            return True
+        return False
+    def close_blocking_gui(self, shot_name, text=None):
+        """OCR-guarded Esc: close a book/pause GUI that would
+        swallow chat commands, ONLY if OCR sees one (blind Esc
+        in-world opens the pause menu). text = already-OCR'd
+        screen to reuse; else screenshot+OCR shot_name.
+        Returns True if Esc was pressed."""
+        if text is None:
+            text = self.ocr_text(self.shot(shot_name)) or ""
+        if is_blocking_gui(text):
+            print("blocking GUI (book/menu): Esc to close",
+                  flush=True)
+            self.key("Escape", wait=2)
+            self.shot(shot_name + "-closed")
             return True
         return False
     def protect_tester(self, cheats_ok):
@@ -1250,7 +1333,7 @@ class Driver:
         cheats path once and re-summon. Bounded attempts throughout;
         a miss is recorded, never retried blindly forever."""
         result = {"attempts": 0, "dialogue_ocr": False,
-                  "present_marker_seen": False,
+                  "present_marker_seen": False, "gui_guard_closed": 0,
                   "cheats_path": "create_screen" if cheats_ok else None,
                   "click_methods": []}
         self.respawn_if_dead()
@@ -1260,7 +1343,8 @@ class Driver:
             self.shot("run1-13-watcher")
             self.send_command(WATCHER_PRESENT_CMD, wait=3)
             ok, _, _ = self.wait_log_any(
-                ["WATCHER_QA_PRESENT"], 15, "watcher present marker")
+                [say_marker_pattern("WATCHER_QA_PRESENT")], 15,
+                "watcher present marker")
             result["present_marker_seen"] = bool(ok)
             self.shot("run1-13-watcher")
             if ok:
@@ -1273,30 +1357,49 @@ class Driver:
                     result["cheats_path"] = "lan"
                 else:
                     break
-        # Dialogue: right-click at crosshair centre (watcher summoned
-        # ^ ^ ^3 in front). Up to 3 clicks, OCR after each; if no
-        # dialogue, tp him closer (^ ^ ^2) and click twice more --
+        # Dialogue prep (run59-64 book-GUI swallow): close any
+        # blocking GUI first so the prep commands themselves are
+        # not typed into it, clear the main hand (a selected book
+        # opens its GUI on right-click instead of talking), and
+        # tp the Watcher to ^ ^ ^2 in front BEFORE clicking --
+        # summoned at ^ ^ ^3 he may be out of interaction reach.
+        if self.close_blocking_gui("run1-13b-pre-dialogue-guard"):
+            result["gui_guard_closed"] += 1
+        self.send_command(CLEAR_MAINHAND_CMD, wait=2)
+        self.send_command(WATCHER_TP_CMD, wait=3)
+        self.shot("run1-13-watcher")
+        # Dialogue: right-click at crosshair centre. Up to 3
+        # clicks, OCR after each; a book GUI after any click is
+        # Esc-closed before the next click (never blind Esc).
+        # If no dialogue, tp closer again and click twice more --
         # he wanders slowly, so act promptly but bounded.
         for i in range(3):
             self.right_click(wait=2)
             png = self.shot("run1-14-watcher-dialogue")
-            if text_has(self.ocr_text(png) or "",
-                        WATCHER_DIALOGUE_PHRASES):
+            text = self.ocr_text(png) or ""
+            if text_has(text, WATCHER_DIALOGUE_PHRASES):
                 result["dialogue_ocr"] = True
                 result["dialogue_clicks"] = i + 1
                 break
+            if self.close_blocking_gui(
+                    "run1-14b-dialogue-gui-guard", text=text):
+                result["gui_guard_closed"] += 1
         if not result["dialogue_ocr"] and result["present_marker_seen"]:
+            self.send_command(CLEAR_MAINHAND_CMD, wait=2)
             self.send_command(WATCHER_TP_CMD, wait=3)
             self.shot("run1-13-watcher")
             for i in range(2):
                 self.right_click(wait=2)
                 png = self.shot("run1-14-watcher-dialogue")
-                if text_has(self.ocr_text(png) or "",
-                            WATCHER_DIALOGUE_PHRASES):
+                text = self.ocr_text(png) or ""
+                if text_has(text, WATCHER_DIALOGUE_PHRASES):
                     result["dialogue_ocr"] = True
                     result["dialogue_clicks"] = 3 + i + 1
                     result["dialogue_after_tp"] = True
                     break
+                if self.close_blocking_gui(
+                        "run1-14b-dialogue-gui-guard", text=text):
+                    result["gui_guard_closed"] += 1
         self.shot("run1-14-watcher-dialogue")
         return result
     def verify_boss(self, entity):
@@ -1317,8 +1420,14 @@ class Driver:
                     "error": "boss entity not configured/invalid; "
                              "pass --boss-entity starabyss:abyss_lord"}
         cmds = boss_commands(entity)
+        # run59-64: a book GUI left open by the Watcher dialogue
+        # swallowed every Boss command. OCR-guarded Esc first
+        # (never blind: clean screen must not get a pause menu).
+        gui_closed = self.close_blocking_gui(
+            "run1-15b-pre-boss-gui-guard")
         self.respawn_if_dead()
         result = {"entity": entity, "configured": True, "attempts": 1,
+                  "gui_guard_closed": gui_closed,
                   "present_marker_seen": False,
                   "phase2_announce_seen": False,
                   "phase3_announce_seen": False,
@@ -1328,8 +1437,9 @@ class Driver:
         self.send_command(cmds["summon"], wait=5)
         self.shot("run1-16-boss")
         self.send_command(cmds["present"], wait=3)
-        ok, _, _ = self.wait_log_any(["BOSS_QA_PRESENT"], 15,
-                                     "boss present marker")
+        ok, _, _ = self.wait_log_any(
+            [say_marker_pattern("BOSS_QA_PRESENT")], 15,
+            "boss present marker")
         result["present_marker_seen"] = bool(ok)
         self.shot("run1-16-boss")
         if ok:
@@ -1360,8 +1470,9 @@ class Driver:
         self.send_command(cmds["kill_minions"], wait=2)
         self.send_command(cmds["kill_minions2"], wait=2)
         self.send_command(cmds["gone"], wait=3)
-        ok, _, _ = self.wait_log_any(["BOSS_QA_GONE"], 15,
-                                     "boss gone marker")
+        ok, _, _ = self.wait_log_any(
+            [say_marker_pattern("BOSS_QA_GONE")], 15,
+            "boss gone marker")
         result["gone_marker_seen"] = bool(ok)
         self.shot("run1-17-boss-cleanup")
         return result
