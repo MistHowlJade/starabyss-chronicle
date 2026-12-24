@@ -208,12 +208,19 @@ WATCHER_ENTITY = "starabyss:abyss_watcher"
 # present check. QA summon only; dialogue/render unaffected.
 WATCHER_SUMMON_CMD = ("execute at @s run summon "
                       "starabyss:abyss_watcher ^ ^ ^3 "
-                      "{NoGravity:1b,PersistenceRequired:1b}")
+                      "{NoGravity:1b,NoAI:1b,PersistenceRequired:1b}")
 WATCHER_PRESENT_CMD = ("execute if entity "
                        "@e[type=starabyss:abyss_watcher,distance=..8] "
                        "run say WATCHER_QA_PRESENT")
 WATCHER_TP_CMD = ("tp @e[type=starabyss:abyss_watcher,limit=1,"
                   "sort=nearest] ^ ^ ^2")
+# run65/66: watcher stood dead ahead in frame yet 5 right-clicks
+# never talked -- shoulder-surfing third person offsets the
+# crosshair from the look ray, and he wandered. Face him by
+# command (feet = ray through the body) right before clicking.
+WATCHER_FACE_CMD = ("tp @s ~ ~ ~ facing entity "
+                    "@e[type=starabyss:abyss_watcher,limit=1,"
+                    "sort=nearest] feet")
 # Dialogue OCR phrases: distinctive snippets of the 8 lines (zh).
 # "守望者" alone is NOT here: the nameplate shows it without any
 # dialogue happening, so it must never pass the dialogue check.
@@ -517,15 +524,32 @@ def ocr_preprocess_cmds(png):
 
 def parse_chapter_titles(snbt_texts):
     """Chapter titles from FTB Quests chapter .snbt texts (pure,
-    unit-tested). The chapter title is the top-level (single-tab)
-    title field; quest titles are deeper-indented. A file without
-    a top-level title contributes nothing (count check catches it).
+    unit-tested). Pack-shipped files indent the top-level title by
+    one tab (quest titles deeper). run65/66: the installed
+    instance held all 60 chapter files yet parsed 0 titles, so
+    FTB Quests re-saves chapters in a shape the tab rule misses
+    (compact / re-indented). Fallbacks, in order: least-indented
+    title line(s) (last wins, chapter title serialises after the
+    quests); a single-line/compact file's last title field, only
+    when the file carries a chapter filename field. A file with
+    no title contributes nothing (count check catches it).
     Colour codes (&6 etc.) are stripped."""
     titles = []
     for text in snbt_texts:
-        m = re.findall(r'^\ttitle: "([^"]*)"', text, re.M)
-        if m:
-            titles.append(re.sub(r"&[0-9a-fk-or]", "", m[-1]).strip())
+        lined = [(len(m.group(1).expandtabs(4)), m.group(2))
+                 for m in re.finditer(
+                     r'^([ \t]*)title:\s*"([^"]*)"', text, re.M)]
+        if lined:
+            shallow = min(i for i, _ in lined)
+            cand = [t for i, t in lined if i == shallow]
+            titles.append(re.sub(r"&[0-9a-fk-or]", "",
+                                 cand[-1]).strip())
+            continue
+        if re.search(r'filename:\s*"ch\d+"', text):
+            flat = re.findall(r'title:\s*"([^"]*)"', text)
+            if flat:
+                titles.append(re.sub(r"&[0-9a-fk-or]", "",
+                                     flat[-1]).strip())
     return titles
 
 def read_chapter_config(work, expected):
@@ -563,7 +587,14 @@ def read_chapter_config(work, expected):
             "chapters_config_missing": missing,
             "chapters_config_files": len(paths),
             "chapters_config_file_samples":
-                [os.path.relpath(p, inst) for p in paths[:5]]}
+                [os.path.relpath(p, inst) for p in paths[:5]],
+            # run65/66 parsed 0/60 with no format evidence in the
+            # artifact; keep head+tail of one installed file so a
+            # future 0 is diagnosable without another hour run.
+            "chapters_config_sample_head":
+                texts[0][:300] if texts else "",
+            "chapters_config_sample_tail":
+                texts[0][-300:] if texts else ""}
 
 def say_marker_pattern(marker):
     """Regex (re.M) for a REAL say-output marker line:
@@ -1367,6 +1398,7 @@ class Driver:
             result["gui_guard_closed"] += 1
         self.send_command(CLEAR_MAINHAND_CMD, wait=2)
         self.send_command(WATCHER_TP_CMD, wait=3)
+        self.send_command(WATCHER_FACE_CMD, wait=2)
         self.shot("run1-13-watcher")
         # Dialogue: right-click at crosshair centre. Up to 3
         # clicks, OCR after each; a book GUI after any click is
@@ -1387,6 +1419,7 @@ class Driver:
         if not result["dialogue_ocr"] and result["present_marker_seen"]:
             self.send_command(CLEAR_MAINHAND_CMD, wait=2)
             self.send_command(WATCHER_TP_CMD, wait=3)
+            self.send_command(WATCHER_FACE_CMD, wait=2)
             self.shot("run1-13-watcher")
             for i in range(2):
                 self.right_click(wait=2)
