@@ -1047,6 +1047,19 @@ class Driver:
             self.shot(shot_name + "-closed")
             return True
         return False
+    def close_map_screen(self, shot_name):
+        """OCR-guarded Esc for the Xaero map screen. Run77/78: the
+        protect_tester gamemode command typed during the terrain-
+        loading screen never opened chat, so its 'm' opened the
+        Xaero map and skyblock run1-07 was the Routes screen.
+        Returns True if Esc was pressed."""
+        text = self.ocr_text(self.shot(shot_name)) or ""
+        if is_map_screen(text):
+            print("map screen up: Esc to close", flush=True)
+            self.key("Escape", wait=2)
+            self.shot(shot_name + "-closed")
+            return True
+        return False
     def protect_tester(self, cheats_ok):
         """Creative + daytime right after entering the QA world so
         spawn hostiles cannot kill the tester mid-evidence (run #55
@@ -1061,8 +1074,15 @@ class Driver:
         # actually appears (count increase), retry respawn+command;
         # unverified is an honest fail, never ok.
         baseline = self.log_count(CREATIVE_FEEDBACK)
-        for attempt in range(1, 5):
+        # run77/78: 4 attempts all landed on the terrain-loading
+        # screen (chat never opened, command swallowed, 'm' opened
+        # the Xaero map) and protection failed in all six cells;
+        # hardcore-cf then died to zombies through the watcher
+        # step. Retry across the whole loading window and close
+        # the map screen a swallowed command may have opened.
+        for attempt in range(1, 13):
             self.respawn_if_dead()
+            self.close_map_screen("run1-07a-protect-map-check")
             self.send_command("gamemode creative", wait=3)
             for _ in range(5):
                 if self.log_count(CREATIVE_FEEDBACK) > baseline:
@@ -1074,7 +1094,7 @@ class Driver:
             print(f"protect_tester: creative unverified "
                   f"(attempt {attempt})", flush=True)
         return {"ok": False, "mode": "creative+day",
-                "creative_verified": False, "attempts": 4,
+                "creative_verified": False, "attempts": 12,
                 "error": "creative feedback never reached log"}
     def key(self, k, wait=2):
         sh("xdotool", "key", k, env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
@@ -1765,7 +1785,7 @@ class Driver:
         polls every 2s, prints progress each minute. Returns
         (ok, matched_pattern_or_None, elapsed_seconds).
         """
-        pats = [re.compile(p) for p in patterns]
+        pats = [re.compile(p, re.M) for p in patterns]  # run77/78: say_marker_pattern ends \s*$; without re.M a marker followed by more log lines never matches, boss phases were skipped in both mrpack cells
         t0, offset, tail, last_progress = time.time(), 0, "", 0
         while time.time() - t0 < timeout:
             try:
@@ -2017,6 +2037,7 @@ def main():
                     ok_terrain, terrain_s = d.wait_terrain_loaded(a.terrain_timeout)
                     summary["terrain_loaded"] = ok_terrain
                     summary["terrain_seconds"] = round(terrain_s)
+                d.close_map_screen("run1-07a-pre-inworld-map-check")
                 d.shot("run1-07-in-world")
                 if summary["world_entered"]:
                     # Re-verify before evidence steps (death during
