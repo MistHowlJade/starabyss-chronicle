@@ -241,6 +241,8 @@ WATCHER_FACE_CMD = ("tp @s ~ ~ ~ facing entity "
 # plants in a feet-up box around the player before summoning (QA
 # world only; ground/island below feet untouched). Boss summoned
 # later in the same spot inherits the cleared area.
+CREATIVE_FEEDBACK = ["已将自己的游戏模式设置为创造模式",
+                     "Set own game mode to Creative"]
 WATCHER_CLEAR_CMDS = [
     f"fill ~-3 ~ ~-3 ~3 ~2 ~3 minecraft:air replace minecraft:{b}"
     for b in ("tall_grass", "short_grass", "fern", "large_fern",
@@ -1041,10 +1043,27 @@ class Driver:
         the create screen and is not changed."""
         if not cheats_ok:
             return {"ok": False, "error": "cheats off on create screen"}
-        self.respawn_if_dead()
-        self.send_command("gamemode creative", wait=3)
-        self.send_command("time set day", wait=2)
-        return {"ok": True, "mode": "creative+day"}
+        # run71: the gamemode command typed right after respawn
+        # never reached the log, yet ok=True was reported and the
+        # tester died again. Verify the creative feedback line
+        # actually appears (count increase), retry respawn+command;
+        # unverified is an honest fail, never ok.
+        baseline = self.log_count(CREATIVE_FEEDBACK)
+        for attempt in range(1, 5):
+            self.respawn_if_dead()
+            self.send_command("gamemode creative", wait=3)
+            for _ in range(5):
+                if self.log_count(CREATIVE_FEEDBACK) > baseline:
+                    self.send_command("time set day", wait=2)
+                    return {"ok": True, "mode": "creative+day",
+                            "creative_verified": True,
+                            "attempts": attempt}
+                self._sleep(2)
+            print(f"protect_tester: creative unverified "
+                  f"(attempt {attempt})", flush=True)
+        return {"ok": False, "mode": "creative+day",
+                "creative_verified": False, "attempts": 4,
+                "error": "creative feedback never reached log"}
     def key(self, k, wait=2):
         sh("xdotool", "key", k, env={**os.environ, "DISPLAY": ":99"}); time.sleep(wait)
     def type_text(self, text, wait=1):
@@ -1075,6 +1094,18 @@ class Driver:
                 return phrase in f.read()
         except FileNotFoundError:
             return False
+    def log_count(self, phrases):
+        """Total occurrences of phrases in the client log (0 when the
+        log is unreadable / unit fake). Count-based so a feedback
+        line from an earlier step cannot fake a later one."""
+        try:
+            with open(self.log_path, errors="ignore") as f:
+                text = f.read()
+        except (AttributeError, OSError):
+            return 0
+        return sum(text.count(p) for p in phrases)
+    def _sleep(self, seconds):
+        time.sleep(seconds)
     def scroll(self, n, x=300, y=360):
         for _ in range(abs(n)):
             sh("xdotool", "mousemove", str(x), str(y), "click", "5" if n > 0 else "4",
@@ -1950,15 +1981,25 @@ def main():
                 summary["world_entered"] = ok_world
                 summary["world_seconds"] = round(world_s)
                 if ok_world:
+                    # Protect BEFORE the terrain wait: run71's tester
+                    # was killed by a zombie during the 299s wait,
+                    # before protection ever ran.
+                    summary["tester_protection"] = d.protect_tester(
+                        bool(cheats.get("ok")))
+                    print("tester_protection",
+                          summary["tester_protection"], flush=True)
                     ok_terrain, terrain_s = d.wait_terrain_loaded(a.terrain_timeout)
                     summary["terrain_loaded"] = ok_terrain
                     summary["terrain_seconds"] = round(terrain_s)
                 d.shot("run1-07-in-world")
                 if summary["world_entered"]:
-                    summary["tester_protection"] = d.protect_tester(
+                    # Re-verify before evidence steps (death during
+                    # terrain wait / chapter collect must not carry
+                    # into quest book + watcher as in run71).
+                    summary["tester_protection_2"] = d.protect_tester(
                         bool(cheats.get("ok")))
-                    print("tester_protection",
-                          summary["tester_protection"], flush=True)
+                    print("tester_protection_2",
+                          summary["tester_protection_2"], flush=True)
                     summary["quest_book"] = d.open_quest_book()
                     # Single-pass list collect (expand arrow + scroll
                     # screens, one OCR per screen); per-chapter
