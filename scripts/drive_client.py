@@ -247,14 +247,26 @@ CREATIVE_FEEDBACK = ["已将自己的游戏模式设置为创造模式",
 # normal-mrpack (watcher tp'd ^ ^ ^2 into uncleared plants) and
 # dialogue never fired. Widen to 5-box / 3-high and cover common
 # flowers; verify_watcher re-clears right before dialogue too.
+# run81/82 normal-cf: tester stood on a spruce canopy, watcher
+# inside the leaves -- plant-only clear never opened the click ray,
+# dialogue never fired. Also clear leaves/logs/snow in a taller
+# box (QA world only; creative tester falls to ground, watcher is
+# tp'd in front afterwards and faced by command each round).
 WATCHER_CLEAR_CMDS = [
-    f"fill ~-5 ~ ~-5 ~5 ~3 ~5 minecraft:air replace minecraft:{b}"
+    f"fill ~-5 ~ ~-5 ~5 ~6 ~5 minecraft:air replace minecraft:{b}"
     for b in ("tall_grass", "short_grass", "fern", "large_fern",
               "dead_bush", "dandelion", "poppy", "azure_bluet",
               "oxeye_daisy", "cornflower", "sunflower", "lilac",
               "rose_bush", "peony", "sweet_berry_bush",
               "sugar_cane", "bamboo", "wheat", "carrots",
-              "potatoes", "beetroots")]
+              "potatoes", "beetroots", "snow",
+              "oak_leaves", "spruce_leaves", "birch_leaves",
+              "jungle_leaves", "acacia_leaves", "dark_oak_leaves",
+              "mangrove_leaves", "cherry_leaves", "pale_oak_leaves",
+              "azalea_leaves", "flowering_azalea_leaves",
+              "oak_log", "spruce_log", "birch_log", "jungle_log",
+              "acacia_log", "dark_oak_log", "mangrove_log",
+              "cherry_log", "pale_oak_log")]
 # Dialogue OCR phrases: distinctive snippets of the 8 lines (zh).
 # "守望者" alone is NOT here: the nameplate shows it without any
 # dialogue happening, so it must never pass the dialogue check.
@@ -1993,10 +2005,22 @@ def main():
                     # variant predicate must still hold (skyblock
                     # returns from more-options; hardcore/cheats
                     # toggles must not have disturbed it).
-                    d.move(640, 600)  # park off buttons: no tooltip
-                    png = d.shot("run1-06-pre-confirm")
-                    final_text = d.ocr_text(png) or ""
-                    final_ok = final_screen_ok(a.variant, final_text)
+                    # run81/82 hardcore-cf: single OCR garbled the
+                    # confirm screen (difficulty was hard, cheats
+                    # excerpt proved it) and aborted world creation.
+                    # Retry shot+OCR bounded x3, parking the mouse
+                    # at different off-button spots; predicate itself
+                    # unchanged (no weakening).
+                    final_text, final_ok = "", False
+                    for park in ((640, 600), (200, 200), (1080, 200)):
+                        d.move(*park)  # park off buttons: no tooltip
+                        png = d.shot("run1-06-pre-confirm")
+                        final_text = d.ocr_text(png) or ""
+                        final_ok = final_screen_ok(a.variant,
+                                                   final_text)
+                        if final_ok:
+                            break
+                        time.sleep(3)
                     summary["variant_setup"]["final_screen_ok"] = final_ok
                     summary["variant_setup"]["final_text_excerpt"] = \
                         final_text[:500]
@@ -2119,7 +2143,7 @@ def main():
         entry["exit_code"] = None
         if d.proc.poll() is None:
             d.proc.terminate()
-            try: entry["exit_code"] = d.proc.wait(timeout=60)
+            try: entry["exit_code"] = d.proc.wait(timeout=150)
             except subprocess.TimeoutExpired:
                 d.proc.kill(); entry["exit_code"] = d.proc.wait()
         else:
