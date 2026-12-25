@@ -236,6 +236,15 @@ WATCHER_TP_CMD = ("tp @e[type=starabyss:abyss_watcher,limit=1,"
 WATCHER_FACE_CMD = ("tp @s ~ ~ ~ facing entity "
                     "@e[type=starabyss:abyss_watcher,limit=1,"
                     "sort=nearest] feet")
+# run69 hardcore-mrpack: spawn in tall grass -- watcher occluded,
+# right-clicks hit 矮草丛， no dialogue (content was fine). Clear
+# plants in a feet-up box around the player before summoning (QA
+# world only; ground/island below feet untouched). Boss summoned
+# later in the same spot inherits the cleared area.
+WATCHER_CLEAR_CMDS = [
+    f"fill ~-3 ~ ~-3 ~3 ~2 ~3 minecraft:air replace minecraft:{b}"
+    for b in ("tall_grass", "short_grass", "fern", "large_fern",
+              "dead_bush")]
 # Dialogue OCR phrases: distinctive snippets of the 8 lines (zh).
 # "守望者" alone is NOT here: the nameplate shows it without any
 # dialogue happening, so it must never pass the dialogue check.
@@ -1208,7 +1217,8 @@ class Driver:
         print("click", name, fallback, "(FALLBACK, OCR miss)", phrases, flush=True)
         self.click(*fallback, wait=wait); return "fallback"
     def cycle_until(self, name, button_phrases, fallback, target_phrases,
-                    max_cycles, forbid_phrases=(), predicate=None):
+                    max_cycles, forbid_phrases=(), predicate=None,
+                    calibrated=False):
         """Click a cycling button until OCR shows the target state.
         Checks before the first click (already-correct state = 0 clicks).
         predicate(text) overrides phrase matching. Three consecutive
@@ -1237,8 +1247,18 @@ class Driver:
                         "final_text_excerpt": text[:500]}
             if cycle == max_cycles:
                 break
-            methods.append(self.ocr_click(f"{name}-pre-click{cycle}",
-                                          button_phrases, fallback, wait=2))
+            if calibrated:
+                # Button coord calibrated from create-screen shots
+                # (run69: 难度 label OCR-missed -> fallback failed
+                # no_fallback_clicks despite verified state). OCR
+                # predicate above still verifies every cycle and the
+                # stuck-screen check still fails closed.
+                methods.append(self.click_coord(
+                    f"{name}-pre-click{cycle}", fallback, wait=2))
+            else:
+                methods.append(self.ocr_click(
+                    f"{name}-pre-click{cycle}", button_phrases,
+                    fallback, wait=2))
         print(f"{name}: target NOT reached in {max_cycles} clicks", flush=True)
         return {"ok": False, "cycles": max_cycles, "click_methods": methods,
                 "error": f"target not reached in {max_cycles} clicks",
@@ -1301,7 +1321,7 @@ class Driver:
             res = self.cycle_until(
                 "run1-05b-difficulty", ["难度", "Difficulty"],
                 COORD_DIFFICULTY, HARD_DIFFICULTY_PHRASES, max_cycles=4,
-                forbid_phrases=VANILLA_HARDCORE_PHRASES,
+                forbid_phrases=VANILLA_HARDCORE_PHRASES, calibrated=True,
                 predicate=lambda t: variant_target_reached("hardcore", t))
             png = self.shot("run1-05c-game-mode-check")
             state = classify_create_screen(self.ocr_text(png) or "")
@@ -1459,6 +1479,8 @@ class Driver:
                   "cheats_path": "create_screen" if cheats_ok else None,
                   "click_methods": []}
         self.respawn_if_dead()
+        for cmd in WATCHER_CLEAR_CMDS:
+            self.send_command(cmd, wait=1)
         for attempt in (1, 2):
             result["attempts"] = attempt
             self.send_command(WATCHER_SUMMON_CMD, wait=4)
