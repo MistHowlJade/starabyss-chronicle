@@ -501,6 +501,18 @@ def is_death_screen(text):
     return "你死了" in t or ("重生" in t and "标题屏幕" in t) \
         or "You died" in (text or "")
 
+def is_map_screen(text):
+    """Pure predicate: Xaero world-map/waypoint screen (Routes
+    dropdown + Zoom readout), NOT the quest book. Run #75/#76
+    (v7.6.2 six cells): quest_book=false in all six, screenshots
+    show this screen -- the old open_quest_book CLICKED screen
+    centre (640,360) to hover a tooltip after an OCR miss, and
+    that click landed on a quest node / map entry, leaving the
+    map screen up for every later chapter shot. Routes+Zoom
+    together cannot be the quest book (no Zoom readout there)."""
+    t = text or ""
+    return "Routes" in t and "Zoom" in t
+
 def classify_screen(text):
     """Pure helper (unit-tested): which screen does OCR text show?
     Order matters: create screen also contains 创建新的世界 (its
@@ -1211,12 +1223,17 @@ class Driver:
         print(f"terrain: timeout {timeout}s", flush=True)
         return False, time.time() - t0
     def open_quest_book(self, attempts=3):
-        """Press U ONCE and OCR-confirm; re-screenshot (never re-press:
-        U toggles, so a blind retry closes an open book -- the v4.4.0
-        Normal false-negative). Only if the screen still shows terrain
-        loading do we wait and press again."""
+        """Press U and OCR-confirm. NEVER click screen centre to
+        hover: run #75/#76 that click opened the Xaero map screen
+        in all six cells and quest_book went false everywhere.
+        Hover = mousemove only. Re-press U ONLY when the screen
+        proves the book is not open: terrain loading, the Xaero
+        map screen (Esc-close it first), or the death screen
+        (respawn first). OCR-blind with no such proof = return
+        False without re-pressing (U toggles an open book shut)."""
         for i in range(1, attempts + 1):
             self.key("u", wait=5)
+            retry = None
             for shot_i in range(3):
                 png = self.shot("run1-08-questbook-u")
                 text = self.ocr_text(png) or ""
@@ -1224,18 +1241,27 @@ class Driver:
                     print(f"quest book: OCR confirmed attempt {i} "
                           f"shot {shot_i}", flush=True)
                     return True
+                if is_map_screen(text):
+                    retry = "map"; break
+                if is_death_screen(text):
+                    retry = "death"; break
                 hit = [p for p in LOADING_PHRASES if p in text]
                 print(f"quest book: attempt {i} shot {shot_i} not "
                       f"confirmed (loading={hit})", flush=True)
                 if hit:
-                    break
-                self.click(640, 360, wait=3)  # hover: tooltip text for OCR
-            if hit:
-                self.wait_terrain_loaded()
-            else:
-                # Book may be open but OCR-blind; chapter search below is
-                # the second evidence path. Do not press U again.
-                return False
+                    retry = "loading"; break
+                self.move(640, 360, wait=3)  # hover only, never click
+            if retry == "map":
+                print("quest book: Xaero map screen up, Esc + retry U",
+                      flush=True)
+                self.key("Escape", wait=2); continue
+            if retry == "death":
+                print("quest book: death screen, respawn + retry U",
+                      flush=True)
+                self.click(640, 430, wait=6); continue
+            if retry == "loading":
+                self.wait_terrain_loaded(); continue
+            return False
         return False
     def ocr_click(self, name, phrases, fallback, wait=3):
         """Screenshot, OCR-locate a labelled button, click it.
