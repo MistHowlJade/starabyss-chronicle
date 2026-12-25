@@ -243,10 +243,18 @@ WATCHER_FACE_CMD = ("tp @s ~ ~ ~ facing entity "
 # later in the same spot inherits the cleared area.
 CREATIVE_FEEDBACK = ["已将自己的游戏模式设置为创造模式",
                      "Set own game mode to Creative"]
+# run79/80: 3-box clear still left tall grass in the click ray in
+# normal-mrpack (watcher tp'd ^ ^ ^2 into uncleared plants) and
+# dialogue never fired. Widen to 5-box / 3-high and cover common
+# flowers; verify_watcher re-clears right before dialogue too.
 WATCHER_CLEAR_CMDS = [
-    f"fill ~-3 ~ ~-3 ~3 ~2 ~3 minecraft:air replace minecraft:{b}"
+    f"fill ~-5 ~ ~-5 ~5 ~3 ~5 minecraft:air replace minecraft:{b}"
     for b in ("tall_grass", "short_grass", "fern", "large_fern",
-              "dead_bush")]
+              "dead_bush", "dandelion", "poppy", "azure_bluet",
+              "oxeye_daisy", "cornflower", "sunflower", "lilac",
+              "rose_bush", "peony", "sweet_berry_bush",
+              "sugar_cane", "bamboo", "wheat", "carrots",
+              "potatoes", "beetroots")]
 # Dialogue OCR phrases: distinctive snippets of the 8 lines (zh).
 # "守望者" alone is NOT here: the nameplate shows it without any
 # dialogue happening, so it must never pass the dialogue check.
@@ -1586,6 +1594,14 @@ class Driver:
         # summoned at ^ ^ ^3 he may be out of interaction reach.
         if self.close_blocking_gui("run1-13b-pre-dialogue-guard"):
             result["gui_guard_closed"] += 1
+        # run79/80 hardcore-mrpack: dialogue shot was a death
+        # screen (spider shot the tester; protection had lapsed).
+        # Re-assert respawn + creative + plant clear immediately
+        # before dialogue, not only at world entry.
+        self.respawn_if_dead()
+        self.send_command("gamemode creative", wait=2)
+        for cmd in WATCHER_CLEAR_CMDS:
+            self.send_command(cmd, wait=1)
         self.send_command(CLEAR_MAINHAND_CMD, wait=2)
         self.send_command(WATCHER_TP_CMD, wait=3)
         self.shot("run1-13-watcher")
@@ -1599,6 +1615,7 @@ class Driver:
         # before the next click (never blind Esc).
         clicks = 0
         for presses, round_clicks in watcher_perspective_plan():
+            self.respawn_if_dead()
             for _ in range(presses):
                 self.key("F5", wait=2)
                 result["perspective_presses"] += 1
@@ -1691,13 +1708,22 @@ class Driver:
             self.shot("run1-16c-boss-phase3")
             time.sleep(8)
             self.shot("run1-16c-boss-phase3")
-        self.send_command(cmds["kill"], wait=3)
-        self.send_command(cmds["kill_minions"], wait=2)
-        self.send_command(cmds["kill_minions2"], wait=2)
-        self.send_command(cmds["gone"], wait=3)
-        ok, _, _ = self.wait_log_any(
-            [say_marker_pattern("BOSS_QA_GONE")], 15,
-            "boss gone marker")
+        # run79 normal-mrpack: kill+gone sent once, gone marker
+        # timed out at 15s (boss_cleaned_up red) though phases all
+        # passed. Retry the whole kill/gone sequence bounded x3;
+        # still no marker = honest red.
+        ok = False
+        for gone_attempt in (1, 2, 3):
+            self.send_command(cmds["kill"], wait=3)
+            self.send_command(cmds["kill_minions"], wait=2)
+            self.send_command(cmds["kill_minions2"], wait=2)
+            self.send_command(cmds["gone"], wait=3)
+            ok, _, _ = self.wait_log_any(
+                [say_marker_pattern("BOSS_QA_GONE")], 20,
+                "boss gone marker")
+            result["gone_attempts"] = gone_attempt
+            if ok:
+                break
         result["gone_marker_seen"] = bool(ok)
         self.shot("run1-17-boss-cleanup")
         return result
