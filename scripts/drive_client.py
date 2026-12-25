@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """v7.6: three-variant x two-format (mrpack / CF zip) Actions matrix
-for v7.6.1 (prologue marker 【v7.6.1 星渊修复版】 OCR phrases -- OCR
-keys ONLY on v7.6.1 (【v7.6.1】/v7.6.1), never v7.6.0/v7.6 or
-older: v7.6.0 shares the 星渊修复版 suffix, so the bare suffix
-proves nothing and is NOT a phrase; a v7.6.0 (or older) pack
-cannot fake v7.6.1 quest-book evidence; 60 chapters ch00-ch59.
+for v7.6.2 (prologue marker 【v7.6.2 星渊修复版】 OCR phrases -- OCR
+keys ONLY on v7.6.2 (【v7.6.2】/v7.6.2), never v7.6.1/v7.6 or
+older: v7.6.1 shares the 星渊修复版 suffix, so the bare suffix
+proves nothing and is NOT a phrase; a v7.6.1 (or older) pack
+cannot fake v7.6.2 quest-book evidence; 60 chapters ch00-ch59.
 Format is recorded via --pack-format into summary.json pack_format
 and gated in compute_verdict, so mrpack evidence cannot stand in
 for a CF-zip cell (or vice versa); install itself is format-blind
@@ -99,22 +99,22 @@ TERRAIN_TIMEOUT = 600
 TERRAIN_MIN_WAIT = 45
 LOADING_PHRASES = ["加载地形", "正在加载", "生成区块", "Loading terrain",
                    "Generating chunks", "Loading world"]
-# Prologue marker full text is 【v7.6.1 星渊修复版】 (v7.6.1
-# staging packs' subtitle); OCR phrases also key on 【v7.6.1】 /
-# v7.6.1 in case OCR drops brackets or part of the name. Do NOT
-# add bare "星渊修复版" or generic "v7.6" back: v7.6.0's marker
-# 【v7.6.0 星渊修复版】 shares the suffix, so either would let the
-# old pack fake v7.6.1 quest-book evidence (unit test drives a
-# v7.6.0-marker screen through open_quest_book, requires no
+# Prologue marker full text is 【v7.6.2 星渊修复版】 (v7.6.2
+# staging packs' subtitle); OCR phrases also key on 【v7.6.2】 /
+# v7.6.2 in case OCR drops brackets or part of the name. Do NOT
+# add bare "星渊修复版" or generic "v7.6" back: v7.6.1's marker
+# 【v7.6.1 星渊修复版】 shares the suffix, so either would let the
+# old pack fake v7.6.2 quest-book evidence (unit test drives a
+# v7.6.1-marker screen through open_quest_book, requires no
 # confirmation). Same for v7.5/星渊玉衡版 or older.
 # NOTE v4.7.0 run1-08 shows the book OPEN with the marker visible
 # yet OCR missed every phrase (quest_book=false): OCR false must
 # be judged by a human looking at run1-08/09, never auto-passed
 # or auto-failed.
-PROLOGUE_MARKER = "【v7.6.1 星渊修复版】"
+PROLOGUE_MARKER = "【v7.6.2 星渊修复版】"
 QUESTBOOK_PHRASES = ["坠星序章", "序章", "任务书", "主线", "本章总览",
                      "本章", "个任务", "奖励", PROLOGUE_MARKER,
-                     "【v7.6.1】", "v7.6.1"]
+                     "【v7.6.2】", "v7.6.2"]
 # 1280x720, guiScale 3, window at 0,0 under Xvfb (v4.0.9 shots, window
 # interior offset removed): singleplayer centre (640,320) -- the old OCR
 # fallback y=285 sat just above the button; create buttons centre (400,685).
@@ -149,7 +149,7 @@ COORD_MORE_TAB = (1010, 40)
 # summary.json instead of silently creating the wrong world. Fixed
 # fallbacks (1280x720 guiScale 3, vanilla layout estimate) are used only
 # when OCR cannot find the label, and are flagged as fallback in summary.
-# v7.6.1 packs: 60 chapters (ch00-ch59, same layout as v7.6.0;
+# v7.6.2 packs: 60 chapters (ch00-ch59, same layout as v7.6.1;
 # ch59 裂隙那一头 Boss chapter), 普通 410 Mod/5318 任务、空岛
 # 365/5323、硬核 416/5318. If a future build adds a chapter,
 # update EXPECTED_CHAPTER_COUNT + VARIANT_CHAPTERS and re-run
@@ -918,7 +918,7 @@ def compute_verdict(summary):
                   "loaded terrain + HUD, not the loading screen")
     manual.append("quest book: run1-08-questbook-u.png + "
                   f"run1-09-chapters.png ({EXPECTED_CHAPTER_COUNT} "
-                  "chapters expected [v7.6.1 packs, ch00-ch59], "
+                  "chapters expected [v7.6.2 packs, ch00-ch59], "
                   f"prologue marker {PROLOGUE_MARKER}, ch59 裂隙那一头 / ch58 星渊群像 / "
                   "ch57 星渊终局 entries, no ?/pink-black icons)")
     if not checks["quest_book"]:
