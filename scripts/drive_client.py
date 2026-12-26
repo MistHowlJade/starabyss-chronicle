@@ -529,9 +529,18 @@ def is_map_screen(text):
     centre (640,360) to hover a tooltip after an OCR miss, and
     that click landed on a quest node / map entry, leaving the
     map screen up for every later chapter shot. Routes+Zoom
-    together cannot be the quest book (no Zoom readout there)."""
+    together cannot be the quest book (no Zoom readout there).
+    Run #85/#86 (2026-12-26): normal both formats + hardcore
+    mrpack trapped on this screen for ~1h -- tesseract reads
+    the pixel-font "Zoom: 2.0x" readout but garbles "Routes",
+    so requiring both never fired, close_map_screen never
+    Escaped, protect_tester typed 12 gamemode commands into
+    the map, quest_book 'u' likewise, hardcore tester died
+    repeatedly and the job hit the 120-min timeout. The Zoom
+    readout alone is map-only (quest book / HUD / create
+    screen have no "Zoom" text), so it suffices."""
     t = text or ""
-    return "Routes" in t and "Zoom" in t
+    return "Zoom" in t
 
 def classify_screen(text):
     """Pure helper (unit-tested): which screen does OCR text show?
