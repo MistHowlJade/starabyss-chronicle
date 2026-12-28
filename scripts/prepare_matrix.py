@@ -9,16 +9,16 @@ zip are separate release cells -- 发几版验几版, 每种格式走自己的
 
 - FORMAT must be "mrpack" or "cf" (default mrpack when unset, for
   local dry-runs; the workflow always passes it explicitly).
-- URL must be present, contain "v7.6.7", AND its path must end
+- URL must be present, contain "v7.6.8", AND its path must end
   with the suffix matching FORMAT (.mrpack for mrpack, -CF.zip
   for cf; query/fragment ignored). A CF zip URL pasted into an
   mrpack run (or vice versa) is rejected before any client
   starts, so a green run can never silently be the other format.
 - sha256 must be a real 64-hex value, not a TODO placeholder, and
   not a known old-pack hash (KNOWN_OLD_SHA256, now incl. all six
-  v7.6.6 mrpack+CF-zip hashes) -- for BOTH formats. The workflow
+  v7.6.7 mrpack+CF-zip hashes) -- for BOTH formats. The workflow
   sha defaults are still the v7.6.0 MRPACK hashes (client-test.yml
-  not yet replaced), so a v7.6.7 run must override all three sha
+  not yet replaced), so a v7.6.8 run must override all three sha
   inputs via dispatch; a format=cf run
   must override all three with the CF-zip hashes (leaving an
   mrpack default in a cf run fails later at sha256sum -c, closed).
@@ -43,7 +43,7 @@ SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 # v5.4.0 + v5.5.0 + v5.6.0 + v5.7.0 + v5.8.0 + v5.9.0 + v6.0.0 +
 # v6.1.0 + v6.2.0 + v6.3.0 + v6.4.0 + v6.5.0 + v6.6.0 +
 # v6.7.0 + v6.8.0 + v6.9.0 + v7.0.0 + v7.1.0 + v7.2.0 +
-# v7.3.0 + v7.4.0 + v7.5.0 + v7.6.0 + v7.6.1 + v7.6.2 + v7.6.3 + v7.6.4 + v7.6.5 + v7.6.6 hashes (204 entries)
+# v7.3.0 + v7.4.0 + v7.5.0 + v7.6.0 + v7.6.1 + v7.6.2 + v7.6.3 + v7.6.4 + v7.6.5 + v7.6.7 hashes (204 entries)
 # (build_report_v470/v480/v490/
 # v500/v520/v530/v540/v550/v560/v570/v580/v590/v600/v610/v620;
 # v6.5.0 has TWO generations on record and BOTH are listed (12
@@ -529,7 +529,7 @@ KNOWN_OLD_SHA256 = {
         "v7.6.4 Skyblock CF zip (not the mrpack)",
     "e72f027d28df1b44e10cbe1369874d01d9e0dfc8e181694cfba865d2981f54d0":
         "v7.6.4 Hardcore CF zip (not the mrpack)",
-    # v7.6.5 six packs (released Latest 2026-12-28; v7.6.6 supersedes):
+    # v7.6.5 six packs (released Latest 2026-12-28; v7.6.7 supersedes):
     "78103a4a60da6433c092c4a248d477cd91ff9e969d6a0c10164f35c37e34df73":
         "v7.6.5 Normal",
     "4eaf7066c1217c203b0c289058b157e2a7e37a3af581bc96d14fb3d6703a4487":
@@ -555,6 +555,19 @@ KNOWN_OLD_SHA256 = {
         "v7.6.6 Skyblock CF zip (not the mrpack)",
     "fa5f1afc27bcb05cfd01e9c85e244069216eb737ca1ab2e395b6ec631056313f":
         "v7.6.6 Hardcore CF zip (not the mrpack)",
+    # v7.6.7 six packs (released Latest 2026-12-29; v7.6.8 supersedes):
+    "a919eb68980d3173fb16add7774d74488cc00fe34cdcd094d112822efbe38a68":
+        "v7.6.7 Normal",
+    "de61442d9283a3ec89d152b145ba736d4d90631599fa60860347d2cf8c43f35e":
+        "v7.6.7 Skyblock",
+    "b594b6b4fca0f2e6c7739f9c68a3a3c114dc3b05f31199284cee7c2e2483f864":
+        "v7.6.7 Hardcore",
+    "95918ee41e2abe1e097f00fff22f5a950c490501b5ad5323fda575c785064c45":
+        "v7.6.7 Normal CF zip (not the mrpack)",
+    "584e086518d1e262ce5137fd177e41d756dac96cbbc582235c111c290deb4e62":
+        "v7.6.7 Skyblock CF zip (not the mrpack)",
+    "80384ef521383c67d86e71aab3e72eb94689b9fdf911010b38175dfd080ddb6c":
+        "v7.6.7 Hardcore CF zip (not the mrpack)",
 }
 # Boss entity id for the summon+phase check (--boss-entity).
 # Workflow default is starabyss:abyss_lord (registered v5.0 core);
@@ -566,7 +579,7 @@ BOSS_ENTITY_RE = re.compile(r"^[a-z0-9_.-]+:[a-z0-9_/.-]+$")
 
 
 # URL path suffix each format must end with (asset naming:
-# StarabyssChronicle-<Variant>-v7.6.7.mrpack / -v7.6.7-CF.zip).
+# StarabyssChronicle-<Variant>-v7.6.8.mrpack / -v7.6.8-CF.zip).
 FORMAT_SUFFIX = {"mrpack": ".mrpack", "cf": "-CF.zip"}
 
 
@@ -610,16 +623,16 @@ def build_matrix(env):
                       "(sole exception: variants=normal + "
                       "cold_starts=1 quick-verify)")
     suffix = FORMAT_SUFFIX[fmt]
-    asset_tail = "-v7.6.7" + (".mrpack" if fmt == "mrpack" else "-CF.zip")
+    asset_tail = "-v7.6.8" + (".mrpack" if fmt == "mrpack" else "-CF.zip")
     for v in picked:
         # Path part only: a ?query must not fake or break the suffix.
         url_path = re.split(r"[?#]", v["url"])[0]
         if not v["url"]:
             errors.append(f"missing {fmt} URL for {v['variant']}: upload "
-                          "v7.6.7 packs to a pre-release and paste the "
+                          "v7.6.8 packs to a pre-release and paste the "
                           "asset URL")
-        elif "v7.6.7" not in v["url"]:
-            errors.append(f"{v['variant']} URL does not contain 'v7.6.7' "
+        elif "v7.6.8" not in v["url"]:
+            errors.append(f"{v['variant']} URL does not contain 'v7.6.8' "
                           f"({v['url'][:120]}): refusing to test a "
                           "possibly-old pack; expected asset name "
                           f"StarabyssChronicle-{v['variant'].title()}"
@@ -635,7 +648,7 @@ def build_matrix(env):
                           f"{v['variant'].title()}{asset_tail}")
         if v["sha256"].startswith(PLACEHOLDER.lower()) or not v["sha256"]:
             errors.append(f"{v['variant']} sha256 is still the placeholder: "
-                          f"fill the real v7.6.7 {fmt} sha256 "
+                          f"fill the real v7.6.8 {fmt} sha256 "
                           f"(Run workflow input {v['variant']}_sha256; "
                           "workflow defaults are the mrpack hashes, a "
                           "format=cf run must override all three)")
@@ -643,7 +656,7 @@ def build_matrix(env):
             errors.append(f"{v['variant']} sha256 is the known "
                           f"{KNOWN_OLD_SHA256[v['sha256']]} hash: "
                           "that tests the OLD pack; fill the real "
-                          f"v7.6.7 {fmt} sha256")
+                          f"v7.6.8 {fmt} sha256")
         elif not SHA_RE.match(v["sha256"]):
             errors.append(f"{v['variant']} sha256 {v['sha256'][:80]!r} is "
                           "not 64 lowercase hex chars")
