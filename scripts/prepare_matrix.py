@@ -9,16 +9,16 @@ zip are separate release cells -- 发几版验几版, 每种格式走自己的
 
 - FORMAT must be "mrpack" or "cf" (default mrpack when unset, for
   local dry-runs; the workflow always passes it explicitly).
-- URL must be present, contain "v7.6.3", AND its path must end
+- URL must be present, contain "v7.6.4", AND its path must end
   with the suffix matching FORMAT (.mrpack for mrpack, -CF.zip
   for cf; query/fragment ignored). A CF zip URL pasted into an
   mrpack run (or vice versa) is rejected before any client
   starts, so a green run can never silently be the other format.
 - sha256 must be a real 64-hex value, not a TODO placeholder, and
   not a known old-pack hash (KNOWN_OLD_SHA256, now incl. all six
-  v7.6.2 mrpack+CF-zip hashes) -- for BOTH formats. The workflow
+  v7.6.3 mrpack+CF-zip hashes) -- for BOTH formats. The workflow
   sha defaults are still the v7.6.0 MRPACK hashes (client-test.yml
-  not yet replaced), so a v7.6.3 run must override all three sha
+  not yet replaced), so a v7.6.4 run must override all three sha
   inputs via dispatch; a format=cf run
   must override all three with the CF-zip hashes (leaving an
   mrpack default in a cf run fails later at sha256sum -c, closed).
@@ -43,7 +43,7 @@ SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 # v5.4.0 + v5.5.0 + v5.6.0 + v5.7.0 + v5.8.0 + v5.9.0 + v6.0.0 +
 # v6.1.0 + v6.2.0 + v6.3.0 + v6.4.0 + v6.5.0 + v6.6.0 +
 # v6.7.0 + v6.8.0 + v6.9.0 + v7.0.0 + v7.1.0 + v7.2.0 +
-# v7.3.0 + v7.4.0 + v7.5.0 + v7.6.0 + v7.6.1 + v7.6.2 hashes (180 entries)
+# v7.3.0 + v7.4.0 + v7.5.0 + v7.6.0 + v7.6.1 + v7.6.2 + v7.6.3 hashes (186 entries)
 # (build_report_v470/v480/v490/
 # v500/v520/v530/v540/v550/v560/v570/v580/v590/v600/v610/v620;
 # v6.5.0 has TWO generations on record and BOTH are listed (12
@@ -503,6 +503,19 @@ KNOWN_OLD_SHA256 = {
         "v7.6.2 Skyblock CF zip (not the mrpack)",
     "b427859de524be4c8d4ed0955e41a8a786f71418727c1d0d96e971f91a4cdcd7":
         "v7.6.2 Hardcore CF zip (not the mrpack)",
+    # v7.6.3 six packs (released Latest 2026-12-28; v7.6.4 supersedes):
+    "48f92ecd87ffca5fd92e5a2e30518f05b3df1cecb72036c9d01dacc7c7fd3e96":
+        "v7.6.3 Normal",
+    "9eadabe5b819835ada5f91a7a771943b6b1a115e966125a48d1269d5163ef274":
+        "v7.6.3 Skyblock",
+    "1026cc2ac832427c0950286e77669601d32d667f435143ef579c22d0e2d66058":
+        "v7.6.3 Hardcore",
+    "4fbcbc0c3fce0f650d5348a4e3b1757d5ee7b43bc5b58b3eb74deac7b9dc21bd":
+        "v7.6.3 Normal CF zip (not the mrpack)",
+    "b0a679f10778be32dfb78c3dcdc4d68aa4915ce01d654b02ba29cc59074b0886":
+        "v7.6.3 Skyblock CF zip (not the mrpack)",
+    "fc944ff61c0d0ee2b43639567fb9b5fb90ed9df5ef502f67b925db380d1d83c9":
+        "v7.6.3 Hardcore CF zip (not the mrpack)",
 }
 # Boss entity id for the summon+phase check (--boss-entity).
 # Workflow default is starabyss:abyss_lord (registered v5.0 core);
@@ -514,7 +527,7 @@ BOSS_ENTITY_RE = re.compile(r"^[a-z0-9_.-]+:[a-z0-9_/.-]+$")
 
 
 # URL path suffix each format must end with (asset naming:
-# StarabyssChronicle-<Variant>-v7.6.3.mrpack / -v7.6.3-CF.zip).
+# StarabyssChronicle-<Variant>-v7.6.4.mrpack / -v7.6.4-CF.zip).
 FORMAT_SUFFIX = {"mrpack": ".mrpack", "cf": "-CF.zip"}
 
 
@@ -558,16 +571,16 @@ def build_matrix(env):
                       "(sole exception: variants=normal + "
                       "cold_starts=1 quick-verify)")
     suffix = FORMAT_SUFFIX[fmt]
-    asset_tail = "-v7.6.3" + (".mrpack" if fmt == "mrpack" else "-CF.zip")
+    asset_tail = "-v7.6.4" + (".mrpack" if fmt == "mrpack" else "-CF.zip")
     for v in picked:
         # Path part only: a ?query must not fake or break the suffix.
         url_path = re.split(r"[?#]", v["url"])[0]
         if not v["url"]:
             errors.append(f"missing {fmt} URL for {v['variant']}: upload "
-                          "v7.6.3 packs to a pre-release and paste the "
+                          "v7.6.4 packs to a pre-release and paste the "
                           "asset URL")
-        elif "v7.6.3" not in v["url"]:
-            errors.append(f"{v['variant']} URL does not contain 'v7.6.3' "
+        elif "v7.6.4" not in v["url"]:
+            errors.append(f"{v['variant']} URL does not contain 'v7.6.4' "
                           f"({v['url'][:120]}): refusing to test a "
                           "possibly-old pack; expected asset name "
                           f"StarabyssChronicle-{v['variant'].title()}"
@@ -583,7 +596,7 @@ def build_matrix(env):
                           f"{v['variant'].title()}{asset_tail}")
         if v["sha256"].startswith(PLACEHOLDER.lower()) or not v["sha256"]:
             errors.append(f"{v['variant']} sha256 is still the placeholder: "
-                          f"fill the real v7.6.3 {fmt} sha256 "
+                          f"fill the real v7.6.4 {fmt} sha256 "
                           f"(Run workflow input {v['variant']}_sha256; "
                           "workflow defaults are the mrpack hashes, a "
                           "format=cf run must override all three)")
@@ -591,7 +604,7 @@ def build_matrix(env):
             errors.append(f"{v['variant']} sha256 is the known "
                           f"{KNOWN_OLD_SHA256[v['sha256']]} hash: "
                           "that tests the OLD pack; fill the real "
-                          f"v7.6.3 {fmt} sha256")
+                          f"v7.6.4 {fmt} sha256")
         elif not SHA_RE.match(v["sha256"]):
             errors.append(f"{v['variant']} sha256 {v['sha256'][:80]!r} is "
                           "not 64 lowercase hex chars")
