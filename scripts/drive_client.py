@@ -1497,9 +1497,15 @@ class Driver:
         """Cycle 允许命令 to 开 on the create screen (QA world only;
         needed for /summon watcher). Failure is recorded, not fatal:
         LAN fallback in-world is the second path."""
+        # max_cycles=3 (odd): run112/114 hardcore-mrpack OCR
+        # missed a real 开 after click 1, click 2 toggled back
+        # to 关 and the cap ended OFF. With 3 clicks the toggle
+        # ends ON even if every 开 is OCR-missed; ok may still
+        # report False (honest), but commands then work and the
+        # watcher summon proves it in the log.
         res = self.cycle_until(
             "run1-05g-allow-commands", ["允许命令", "Allow Commands"],
-            COORD_ALLOW_COMMANDS, [], max_cycles=2,
+            COORD_ALLOW_COMMANDS, [], max_cycles=3,
             predicate=cheats_on_reached)
         res["path"] = "create_screen" if res["ok"] else None
         return res
@@ -1527,6 +1533,10 @@ class Driver:
         pause menu via Esc and records ok=False (watcher checks
         then stay red, honestly)."""
         methods = []
+        # run114 hardcore-mrpack: tester died (spider, no cheats
+        # protection) before this fallback; Esc on the death
+        # screen opens no pause menu, so respawn first.
+        self.respawn_if_dead()
         self.key("Escape", wait=3)
         png = self.shot("run1-13b-pause-menu")
         if not text_has(self.ocr_text(png) or "",
@@ -1548,7 +1558,7 @@ class Driver:
                              "LAN click (see run1-13c2)"}
         res = self.cycle_until(
             "run1-13d-lan-cheats", LAN_ALLOW_PHRASES,
-            COORD_ALLOW_CHEATS, [], max_cycles=2,
+            COORD_ALLOW_CHEATS, [], max_cycles=3,
             predicate=lan_cheats_on_reached)
         methods += res["click_methods"]
         if not res["ok"]:
